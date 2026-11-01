@@ -5,17 +5,22 @@ mod atmosphere;
 mod enemies;
 mod hud;
 mod level;
+mod pets;
 mod player;
+mod save;
 mod upgrades;
 
-use assets::Assets;
+use assets::{Assets, MapAssets};
 use atmosphere::Atmosphere;
 use enemies::Horde;
 use hud::{Status, Ui};
 use level::Level;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
+use pets::Companion;
 use player::Player;
+use upgrades::Upgrades;
+use save::{Save, SavedRun, Score};
 use upgrades::Offer;
 
 /// Internal resolution; scaled up by whole multiples to the window.
@@ -64,6 +69,33 @@ fn window_conf() -> Conf {
     }
 }
 
+/// Puts a run on the board once, when it ends (she died, or a new run replaced it). Runs
+/// started past wave 1 with `--wave` don't count. True if it set a new record for the map.
+fn record_run(save: &mut Save, map: &str, horde: &Horde, first_wave: u32, recorded: &mut bool) -> bool {
+    if *recorded || first_wave > 1 || horde.defeated == 0 {
+        return false;
+    }
+    *recorded = true;
+    save.submit(map, Score { wave: horde.wave, defeated: horde.defeated })
+}
+
+/// Saves the run as it stands at the start of a wave, so it can be resumed next session.
+fn checkpoint(save: &mut Save, map: &str, horde: &Horde, player: &Player, first_wave: u32) {
+    if first_wave > 1 {
+        return;
+    }
+    save.run = Some(SavedRun { map: map.to_string(), wave: horde.wave, defeated: horde.defeated, hp: player.hp, upgrades: player.upgrades.clone() });
+    save.store();
+}
+
+/// A fresh level, sky and heroine on `map`, and the horde from wave `wave`.
+fn begin(map: &MapAssets, wave: u32) -> (Level, Atmosphere, Player, Horde) {
+    let level = Level::new(map);
+    let atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
+    let player = Player::new(level.spawn);
+    (level, atmosphere, player, Horde::new(wave))
+}
+
 #[macroquad::main(window_conf)]
 async fn main() {
     macroquad::rand::srand(macroquad::miniquad::date::now().to_bits());
@@ -91,8 +123,24 @@ async fn main() {
     let mut popup: Option<(String, Color)> = None;
     let mut popup_time: f32 = 0.;
     let mut phase = Phase::Fighting;
+    // Rewards still to pick after this one: a fallen boss is worth two.
+    let mut extra_picks = 0;
+    // Follows whichever pet her upgrades say she has.
+    let mut companion = Companion::default();
     let menu_art = hud::MenuArt::new(assets.menu.clone());
     let alpha_fix = hud::AlphaFix::new();
+    let mut save = Save::load();
+    // Whether this run is on the board yet, and whether it set a record.
+    let mut recorded = false;
+    let mut new_record = false;
+    // A run is going (she's alive): Esc pauses it and the menu offers to resume it.
+    let mut live = !in_menu;
+    // Menu row under the cursor; with a run to resume, row 0 resumes it.
+    let mut cursor = 0;
+    // Map of the run in progress (the menu preview may wander off to others).
+    let mut selected_run = selected;
+    // A run started straight from `--map` isn't saved until its next wave begins, so
+    // launching that way doesn't wipe out the run waiting to be resumed.
 
     let target = render_target(VIEW_W as u32, VIEW_H as u32);
     target.texture.set_filter(FilterMode::Nearest);
@@ -105,42 +153,85 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) {
                 break;
             }
+            // The paused run, or else the one saved last session (on a map that still exists).
+            let saved = save.run.as_ref().and_then(|r| Some((maps.iter().position(|m| m.id == r.map)?, r.wave)));
+            let resume = if live { Some((selected_run, horde.wave)) } else { saved };
+            let offset = resume.is_some() as usize;
+            let rows = offset + maps.len();
             let pressed = |keys: &[KeyCode]| keys.iter().any(|k| is_key_pressed(*k));
-            let step = pressed(&[KeyCode::S, KeyCode::Down]) as usize + (maps.len() - 1) * pressed(&[KeyCode::W, KeyCode::Up]) as usize;
-            if step > 0 {
-                selected = (selected + step) % maps.len();
+            let step = pressed(&[KeyCode::S, KeyCode::Down]) as usize + (rows - 1) * pressed(&[KeyCode::W, KeyCode::Up]) as usize;
+            cursor = (cursor + step) % rows;
+            // The preview follows the cursor.
+            let shown = match resume {
+                Some((run_map, _)) if cursor == 0 => run_map,
+                _ => cursor - offset,
+            };
+            if shown != selected {
+                selected = shown;
                 map = assets::load_map(&maps[selected].id);
             }
             let start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
-            hud::draw_menu(&menu_art, &maps, selected, &map);
+            hud::draw_menu(&menu_art, &maps, cursor, resume.map(|r| r.1), &map, save.best(&maps[selected].id));
             alpha_fix.apply();
-            if start {
-                level = Level::new(&map);
-                atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
-                player = Player::new(level.spawn);
-                horde = Horde::new(first_wave);
+            if start && resume.is_some() && cursor == 0 {
+                if !live {
+                    let run = save.run.clone().expect("a saved run to resume");
+                    (level, atmosphere, player, horde) = begin(&map, run.wave);
+                    player.hp = run.hp;
+                    player.upgrades = run.upgrades;
+                    player.restore_shield();
+                    player.stamina = player.max_stamina();
+                    horde.defeated = run.defeated;
+                    phase = Phase::Fighting;
+                    particles.clear();
+                    cam_pos = player.pos;
+                    recorded = false;
+                    new_record = false;
+                    live = true;
+                    selected_run = selected;
+                    popup = Some((format!("WAVE {}", horde.wave), Color::from_rgba(240, 110, 120, 255)));
+                    popup_time = 1.8;
+                }
+                in_menu = false;
+            } else if start {
+                // A new run replaces whatever was going: that one goes on the board as it stood.
+                if live {
+                    record_run(&mut save, &maps[selected_run].id, &horde, first_wave, &mut recorded);
+                } else if let Some(run) = save.run.take_if(|_| first_wave == 1) {
+                    save.submit(&run.map, Score { wave: run.wave, defeated: run.defeated });
+                }
+                (level, atmosphere, player, horde) = begin(&map, first_wave);
                 phase = Phase::Fighting;
                 particles.clear();
                 cam_pos = player.pos;
                 in_menu = false;
+                recorded = false;
+                new_record = false;
+                live = true;
+                selected_run = selected;
+                checkpoint(&mut save, &maps[selected].id, &horde, &player, first_wave);
             }
             next_frame().await;
             continue;
         }
+        // Esc pauses: the run waits in the menu, ready to resume.
         if is_key_pressed(KeyCode::Escape) {
             in_menu = true;
+            cursor = 0;
             next_frame().await;
             continue;
         }
         if is_key_pressed(KeyCode::F5) {
+            record_run(&mut save, &maps[selected].id, &horde, first_wave, &mut recorded);
+            recorded = false;
+            new_record = false;
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
-            level = Level::new(&map);
-            atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
-            player = Player::new(level.spawn);
-            horde = Horde::new(first_wave);
+            (level, atmosphere, player, horde) = begin(&map, first_wave);
             phase = Phase::Fighting;
             particles.clear();
+            live = true;
+            checkpoint(&mut save, &maps[selected].id, &horde, &player, first_wave);
         }
 
         let dt = get_frame_time().min(1. / 30.);
@@ -155,18 +246,33 @@ async fn main() {
                 popup = Some((format!("{}!", offer.title().to_uppercase()), Color::from_rgba(255, 214, 90, 255)));
                 popup_time = 1.8;
                 burst(&mut particles, player.pos - vec2(0., 12.), 24, Vec2::ZERO, Color::from_rgba(255, 214, 90, 255));
-                phase = Phase::Pause(WAVE_PAUSE);
+                let more = if extra_picks > 0 { player.upgrades.offers() } else { Vec::new() };
+                extra_picks = 0;
+                phase = if more.is_empty() { Phase::Pause(WAVE_PAUSE) } else { Phase::Choosing(more) };
             }
         } else if hitstop > 0. {
             hitstop -= dt;
         } else {
+            player.set_wave(horde.wave);
             player.update(dt, &level, &assets.player);
             if let Some(dir) = player.take_wave() {
-                horde.launch_wave(player.pos, dir);
+                horde.launch_wave(player.pos, dir, player.upgrades.slash_wave_damage());
             }
             level.update_flow(player.pos);
             let swing = player.swing(&assets.player);
             let events = horde.update(dt, &level, &mut player, swing, &assets);
+            let pet = companion.update(dt, &mut player, &mut horde);
+            for hit in pet.hits {
+                burst(&mut particles, hit, 5, Vec2::ZERO, Color::from_rgba(180, 220, 255, 255));
+            }
+            if pet.healed {
+                burst(&mut particles, player.pos - vec2(0., 11.), 8, Vec2::ZERO, Color::from_rgba(240, 110, 120, 255));
+            }
+            if horde.take_boss_slain() {
+                popup = Some(("COLOSSUS SLAIN!".to_string(), Color::from_rgba(255, 214, 90, 255)));
+                popup_time = 1.8;
+                shake = 0.4;
+            }
             if events.player_hit {
                 hitstop = 0.08;
                 shake = 0.2;
@@ -192,7 +298,15 @@ async fn main() {
             match &mut phase {
                 // No reward if she died before the wave was over.
                 Phase::Fighting if player.alive() && horde.wave_cleared() => {
-                    let offers = player.upgrades.offers();
+                    // A fallen boss is worth two rewards. Before the first boss (or after it, if
+                    // she came without one) she picks a companion instead of a power-up.
+                    let boss_down = enemies::boss_wave(horde.wave);
+                    extra_picks = boss_down as u32;
+                    let offers = if (boss_down || enemies::boss_wave(horde.wave + 1)) && player.upgrades.pet.is_none() {
+                        Upgrades::companions()
+                    } else {
+                        player.upgrades.offers()
+                    };
                     phase = if offers.is_empty() { Phase::Pause(WAVE_PAUSE) } else { Phase::Choosing(offers) };
                 }
                 Phase::Pause(t) => {
@@ -200,7 +314,9 @@ async fn main() {
                     if *t <= 0. {
                         horde.start_wave(horde.wave + 1);
                         player.restore_shield();
-                        popup = Some((format!("WAVE {}", horde.wave), Color::from_rgba(240, 110, 120, 255)));
+                        checkpoint(&mut save, &maps[selected].id, &horde, &player, first_wave);
+                        let call = if enemies::boss_wave(horde.wave) { format!("WAVE {}: THE COLOSSUS RISES", horde.wave) } else { format!("WAVE {}", horde.wave) };
+                        popup = Some((call, Color::from_rgba(240, 110, 120, 255)));
                         popup_time = 1.8;
                         phase = Phase::Fighting;
                     }
@@ -249,7 +365,11 @@ async fn main() {
             draw(who);
         }
         // Cut-outs like tree crowns cover whoever is behind them; whoever is in
-        // front was painted over too, so draw them again on top.
+        // front was painted over too, so draw them again on top. One she's behind turns
+        // see-through, so she never disappears.
+        for overlay in &mut level.overlays {
+            overlay.update_fade(player.pos, dt);
+        }
         for overlay in &level.overlays {
             overlay.draw(&map);
             for &(feet, who) in &order {
@@ -259,10 +379,11 @@ async fn main() {
             }
         }
         horde.draw_arrows(&assets);
+        companion.draw(&player);
         // Night, fog and firelight; she carries a faint light of her own.
         let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, VIEW_H);
         atmosphere.update(dt, view);
-        let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).collect();
+        let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).chain(companion.glows(&player)).collect();
         atmosphere.draw(view, &glows);
         for p in &particles {
             draw_rectangle(p.pos.x.round(), p.pos.y.round(), 2., 2., p.color);
@@ -296,8 +417,11 @@ async fn main() {
             time: get_time() as f32,
         };
         hud::draw_hud(&ui, &status);
+        if let Some((hp, max)) = horde.boss() {
+            hud::draw_boss_bar(&ui, hp, max);
+        }
         if let Phase::Choosing(offers) = &phase {
-            hud::draw_choice(&ui, horde.wave, offers, &player, get_time() as f32);
+            hud::draw_choice(&ui, horde.wave, offers, &player, extra_picks > 0, get_time() as f32);
         }
 
         if hurt_flash > 0. {
@@ -305,7 +429,17 @@ async fn main() {
             draw_rectangle(0., 0., screen_width(), screen_height(), Color::new(c.r, c.g, c.b, hurt_flash * 0.8));
         }
         if !player.alive() {
-            hud::draw_game_over(&ui, horde.wave, horde.defeated, get_time() as f32);
+            // The run is over: on the board, and nothing left to resume. A `--wave` test
+            // run never saved, so it leaves the saved run alone.
+            if live {
+                new_record = record_run(&mut save, &maps[selected].id, &horde, first_wave, &mut recorded);
+                live = false;
+                if first_wave == 1 && save.run.take().is_some() {
+                    save.store();
+                }
+            }
+            let best = save.best(&maps[selected].id);
+            hud::draw_game_over(&ui, horde.wave, horde.defeated, best, new_record, get_time() as f32);
         }
         alpha_fix.apply();
 

@@ -14,6 +14,9 @@ const SPAWN_DISTANCE: f32 = 300.;
 /// Every wave after the first, skeletons rise with this much more health, move this much
 /// faster (up to the cap) and wait this much less between attacks (down to the floor).
 const HP_PER_WAVE: f32 = 0.1;
+/// The first waves are frailer: wave 1 skeletons have this much less health, wave 2 one less
+/// than that, and so on (never below 1).
+const EARLY_FRAILTY: i32 = 2;
 const SPEED_PER_WAVE: f32 = 0.02;
 const MAX_SPEEDUP: f32 = 1.3;
 const HASTE_PER_WAVE: f32 = 0.03;
@@ -35,10 +38,11 @@ const SHOOT_COOLDOWN: f32 = 1.8;
 const ARROW_SPEED: f32 = 170.;
 const ARROW_LIFE: f32 = 2.5;
 const ARROW_HEIGHT: f32 = 10.;
-/// From this wave archers loose a fan of this many arrows, this far apart (radians).
-const VOLLEY_FROM_WAVE: u32 = 4;
+/// Some archers loose a fan of this many arrows, this far apart (radians).
 const VOLLEY: usize = 3;
 const VOLLEY_SPREAD: f32 = 0.22;
+/// Marksmen shoot heavy golden arrows that hit harder.
+const HEAVY_ARROW_DAMAGE: i32 = 2;
 const MAGE_RANGE: f32 = 120.;
 const MAGE_KEEP_AWAY: f32 = 72.;
 const CAST: f32 = 0.9;
@@ -68,9 +72,38 @@ const FLAME_REACH: f32 = 170.;
 const FLAME_WARN: f32 = 0.9;
 const FLAME_BURN: f32 = 0.5;
 const FLAME_RADIUS: f32 = 13.;
+/// A shaman's fire hurts one more every this many waves after shamans first appear;
+/// blue fire one more again.
+const SHAMAN_FROM_WAVE: u32 = 7;
+const SHAMAN_DAMAGE_EVERY: u32 = 4;
+/// Chargers: from this far away and in sight, a tank braces, then rushes in a straight line.
+/// A sword blow stops the charge and staggers it; so does running into a wall.
+const CHARGE_MIN: f32 = 44.;
+const CHARGE_MAX: f32 = 150.;
+const CHARGE_WINDUP: f32 = 0.7;
+const CHARGE_TIME: f32 = 0.75;
+const CHARGE_SPEED: f32 = 190.;
+const CHARGE_DAMAGE: i32 = 3;
+const CHARGE_COOLDOWN: f32 = 4.5;
+const STAGGER: f32 = 1.2;
+const BONK: f32 = 0.6;
 const HEART_CHANCE: f32 = 0.06;
 const HEART_HEAL: i32 = 2;
 const HEART_LIFE: f32 = 12.;
+/// Stronger variants turn up from a wave on, more often every wave, up to a cap:
+/// (first wave, chance added per wave, cap).
+const VOLLEY_CHANCE: (u32, f32, f32) = (3, 0.12, 0.8);
+const HEAVY_CHANCE: (u32, f32, f32) = (6, 0.08, 0.6);
+const BLUE_FIRE_CHANCE: (u32, f32, f32) = (9, 0.1, 0.7);
+const CHARGER_CHANCE: (u32, f32, f32) = (5, 0.1, 0.6);
+/// Every tenth wave the Bone Colossus rises with the rest: a giant tank that always
+/// charges and can't be knocked about. Its health grows with each tenth wave.
+const BOSS_EVERY: u32 = 10;
+const BOSS_HP: i32 = 120;
+const BOSS_SCALE: f32 = 2.2;
+const BOSS_HEARTS: usize = 3;
+/// Wisps burn the same skeleton at most this often.
+const SCORCH_EVERY: f32 = 0.5;
 const WAVE_SPEED: f32 = 220.;
 const WAVE_RANGE: f32 = 110.;
 
@@ -85,6 +118,25 @@ struct SlashWave {
     dir: Vec2,
     traveled: f32,
     hit: Vec<u32>,
+    damage: i32,
+}
+
+/// Whether wave `n` brings a boss.
+pub fn boss_wave(n: u32) -> bool {
+    n % BOSS_EVERY == 0
+}
+
+/// The chance of a variant in wave `n`.
+fn chance((from, per_wave, cap): (u32, f32, f32), n: u32) -> f32 {
+    if n < from { 0. } else { ((n - from + 1) as f32 * per_wave).min(cap) }
+}
+
+/// A tank's charge: bracing until `CHARGE_WINDUP` (still turning to follow her), then rushing.
+#[derive(Clone, Copy)]
+struct Charge {
+    t: f32,
+    dir: Vec2,
+    hit: bool,
 }
 
 pub struct Events {
@@ -105,6 +157,8 @@ enum Kind {
     Mage,
     /// Keeps further back and calls fire down from the sky in several places.
     Shaman,
+    /// The Bone Colossus: a giant tank.
+    Boss,
 }
 
 impl Kind {
@@ -113,13 +167,21 @@ impl Kind {
             Kind::Melee | Kind::Archer => 3,
             Kind::Tank => 9,
             Kind::Mage => 4,
-            Kind::Shaman => 5,
+            // Frail: shamans hit harder as the waves go on, rather than getting sturdier.
+            Kind::Shaman => 3,
+            Kind::Boss => BOSS_HP,
         }
+    }
+
+    /// How big it's drawn and how far it reaches, relative to a plain skeleton.
+    fn scale(self) -> f32 {
+        if self == Kind::Boss { BOSS_SCALE } else { 1. }
     }
 
     fn speed(self) -> f32 {
         match self {
             Kind::Tank => SPEED * 0.7,
+            Kind::Boss => SPEED * 0.6,
             Kind::Mage => SPEED * 0.9,
             Kind::Shaman => SPEED * 0.85,
             _ => SPEED,
@@ -127,12 +189,20 @@ impl Kind {
     }
 
     fn damage(self) -> i32 {
-        if self == Kind::Tank { 2 } else { 1 }
+        match self {
+            Kind::Tank => 2,
+            Kind::Boss => 3,
+            _ => 1,
+        }
     }
 
     /// How far a hit throws it back.
     fn knockback(self) -> f32 {
-        if self == Kind::Tank { 40. } else { 140. }
+        match self {
+            Kind::Tank => 40.,
+            Kind::Boss => 8.,
+            _ => 140.,
+        }
     }
 
     /// Shooting range and the distance it backs off to, for ranged kinds.
@@ -150,6 +220,7 @@ impl Kind {
     fn tint(self) -> Color {
         match self {
             Kind::Tank => Color::new(0.92, 0.66, 0.58, 1.),
+            Kind::Boss => Color::new(0.78, 0.72, 0.68, 1.),
             Kind::Mage => Color::new(0.82, 0.7, 1., 1.),
             Kind::Shaman => Color::new(1., 0.86, 0.74, 1.),
             _ => WHITE,
@@ -160,10 +231,10 @@ impl Kind {
 /// Who rises in wave `n`, before shuffling.
 fn roster(n: u32) -> Vec<Kind> {
     let (melee, archers, tanks, mages) = match n {
-        1 => (12, 0, 0, 0),
-        2 => (14, 4, 0, 0),
-        3 => (14, 8, 0, 0),
-        4 => (16, 8, 0, 0),
+        1 => (6, 0, 0, 0),
+        2 => (8, 2, 0, 0),
+        3 => (10, 4, 0, 0),
+        4 => (13, 6, 0, 0),
         // From wave 5 tanks and mages join; every wave brings more of everyone.
         _ => (16 + 2 * (n - 5), 8 + (n - 5), 3 + (n - 5), 2 + (n - 5)),
     };
@@ -175,6 +246,10 @@ fn roster(n: u32) -> Vec<Kind> {
         kinds.extend(std::iter::repeat_n(kind, count as usize));
     }
     crate::shuffle(&mut kinds);
+    // The boss rises first (the queue is taken from the end).
+    if boss_wave(n) {
+        kinds.push(Kind::Boss);
+    }
     kinds
 }
 
@@ -182,6 +257,8 @@ fn roster(n: u32) -> Vec<Kind> {
 struct Flame {
     pos: Vec2,
     age: f32,
+    damage: i32,
+    blue: bool,
 }
 
 struct Arrow {
@@ -190,6 +267,9 @@ struct Arrow {
     life: f32,
     /// A mage's fireball rather than an arrow.
     fire: bool,
+    damage: i32,
+    /// A marksman's heavy golden arrow.
+    heavy: bool,
     /// For an orbiting fireball: the mage it will circle, and its angle around it once there.
     caster: Option<u32>,
     orbit: Option<f32>,
@@ -213,11 +293,35 @@ struct Skeleton {
     attack: Option<f32>,
     struck: bool,
     cooldown: f32,
+    /// Variants: archers that loose volleys and/or heavy arrows, shamans with blue fire,
+    /// tanks that charge.
+    volley: bool,
+    heavy: bool,
+    blue: bool,
+    charger: bool,
+    charge: Option<Charge>,
+    charge_cooldown: f32,
+    /// Reeling from a stopped charge: can't act.
+    stagger: f32,
+    /// Time before a wisp can burn it again.
+    scorched: f32,
 }
 
 impl Skeleton {
+    /// Its kind's tint, shifted for the stronger variants: gold for marksmen, cold blue
+    /// for blue-fire shamans, darker red for chargers.
+    fn tint(&self) -> Color {
+        match self.kind {
+            Kind::Archer if self.heavy => Color::new(1., 0.9, 0.6, 1.),
+            Kind::Shaman if self.blue => Color::new(0.72, 0.85, 1., 1.),
+            Kind::Tank if self.charger => Color::new(0.85, 0.5, 0.45, 1.),
+            kind => kind.tint(),
+        }
+    }
+
     fn body(&self) -> Rect {
-        Rect::new(self.pos.x - 6., self.pos.y - 18., 12., 18.)
+        let k = self.kind.scale();
+        Rect::new(self.pos.x - 6. * k, self.pos.y - 18. * k, 12. * k, 18. * k)
     }
 
     fn feet_box(pos: Vec2) -> Rect {
@@ -228,8 +332,17 @@ impl Skeleton {
         self.hp -= damage;
         self.flash = 0.12;
         self.knockback = push * self.kind.knockback();
-        self.attack = None;
-        self.cooldown = self.cooldown.max(0.5);
+        // The boss shrugs blows off mid-swing; anyone else loses the attack.
+        if self.kind != Kind::Boss {
+            self.attack = None;
+            self.cooldown = self.cooldown.max(0.5);
+        }
+        // A blow stops a charge dead and sends the tank reeling.
+        if self.charge.take().is_some() {
+            self.stagger = STAGGER;
+            self.charge_cooldown = CHARGE_COOLDOWN;
+            self.knockback = push * Kind::Melee.knockback();
+        }
         if self.hp <= 0 {
             self.dead_for = Some(0.);
             self.anim_time = 0.;
@@ -260,6 +373,8 @@ pub struct Horde {
     /// The current wave, from 1.
     pub wave: u32,
     pub defeated: u32,
+    /// Set when the boss falls, until `take_boss_slain` reads it.
+    boss_slain: bool,
 }
 
 impl Horde {
@@ -276,6 +391,7 @@ impl Horde {
             queue: Vec::new(),
             wave: 0,
             defeated: 0,
+            boss_slain: false,
         };
         horde.start_wave(first);
         horde
@@ -297,15 +413,90 @@ impl Horde {
         self.queue.len() + self.alive()
     }
 
-    pub fn launch_wave(&mut self, from: Vec2, dir: Vec2) {
-        self.waves.push(SlashWave { pos: from + dir * 8., dir, traveled: 0., hit: Vec::new() });
+    pub fn launch_wave(&mut self, from: Vec2, dir: Vec2, damage: i32) {
+        self.waves.push(SlashWave { pos: from + dir * 8., dir, traveled: 0., hit: Vec::new(), damage });
     }
 
-    fn defeat(&mut self, at: Vec2) {
+    fn defeat(&mut self, at: Vec2, kind: Kind) {
         self.defeated += 1;
-        if gen_range(0., 1.) < HEART_CHANCE {
+        if kind == Kind::Boss {
+            self.boss_slain = true;
+            for i in 0..BOSS_HEARTS {
+                let spread = Vec2::from_angle(i as f32 * std::f32::consts::TAU / BOSS_HEARTS as f32) * 14.;
+                self.hearts.push(Heart { pos: at + spread, age: 0. });
+            }
+        } else if gen_range(0., 1.) < HEART_CHANCE {
             self.hearts.push(Heart { pos: at, age: 0. });
         }
+    }
+
+    /// True once after the boss falls.
+    pub fn take_boss_slain(&mut self) -> bool {
+        std::mem::take(&mut self.boss_slain)
+    }
+
+    /// The boss's health, while it stands: (hp, max).
+    pub fn boss(&self) -> Option<(i32, i32)> {
+        self.skeletons.iter().find(|s| s.kind == Kind::Boss && s.dead_for.is_none()).map(|s| (s.hp, s.max_hp))
+    }
+
+    /// The nearest risen skeleton within `range` of `near`, for a companion to go after:
+    /// its id and position. With `ranged_first`, archers, mages and shamans come first.
+    pub fn target(&self, near: Vec2, range: f32, ranged_first: bool) -> Option<(u32, Vec2)> {
+        let candidates = || self.skeletons.iter().filter(|s| s.dead_for.is_none() && s.age >= RISE_TIME && s.pos.distance(near) <= range);
+        let closest = |s: &&Skeleton| s.pos.distance_squared(near) as i64;
+        let ranged = candidates().filter(|s| s.kind.ranged().is_some()).min_by_key(closest);
+        let pick = if ranged_first { ranged.or_else(|| candidates().min_by_key(closest)) } else { candidates().min_by_key(closest) };
+        pick.map(|s| (s.id, s.pos))
+    }
+
+    /// Where a skeleton stands, while it's still standing.
+    pub fn position_of(&self, id: u32) -> Option<Vec2> {
+        self.skeletons.iter().find(|s| s.id == id && s.dead_for.is_none()).map(|s| s.pos)
+    }
+
+    /// A companion's blow on one skeleton. Where it landed, if the skeleton still stood.
+    pub fn strike(&mut self, id: u32, damage: i32, push: Vec2) -> Option<Vec2> {
+        let s = self.skeletons.iter_mut().find(|s| s.id == id && s.dead_for.is_none())?;
+        let at = s.body().center();
+        if s.take_hit(damage, push * 0.4) {
+            let (pos, kind) = (s.pos, s.kind);
+            self.defeat(pos, kind);
+        }
+        Some(at)
+    }
+
+    /// A wisp at `center`: burns the skeletons it touches (each at most every
+    /// SCORCH_EVERY, without stopping them) and snuffs out arrows and fireballs.
+    /// Where it struck.
+    pub fn scorch(&mut self, center: Vec2, radius: f32, damage: i32) -> Vec<Vec2> {
+        let mut hits = Vec::new();
+        let mut kills = Vec::new();
+        let touch = Rect::new(center.x - radius, center.y - radius, radius * 2., radius * 2.);
+        for s in self.skeletons.iter_mut().filter(|s| s.dead_for.is_none() && s.age >= RISE_TIME && s.scorched <= 0.) {
+            if touch.overlaps(&s.body()) {
+                s.scorched = SCORCH_EVERY;
+                s.hp -= damage;
+                s.flash = 0.12;
+                hits.push(center);
+                if s.hp <= 0 {
+                    s.dead_for = Some(0.);
+                    s.anim_time = 0.;
+                    s.charge = None;
+                    kills.push((s.pos, s.kind));
+                }
+            }
+        }
+        for a in &mut self.arrows {
+            if (a.pos - vec2(0., ARROW_HEIGHT)).distance(center) < radius + 2. {
+                a.life = 0.;
+                hits.push(center);
+            }
+        }
+        for (pos, kind) in kills {
+            self.defeat(pos, kind);
+        }
+        hits
     }
 
     /// How much stronger this wave is than the first: 0 in wave 1.
@@ -337,7 +528,7 @@ impl Horde {
         }
 
         let die_time = assets.skeleton.anim("die").duration();
-        let volley = if self.wave >= VOLLEY_FROM_WAVE { VOLLEY } else { 1 };
+        let fire_damage = 1 + (self.wave.saturating_sub(SHAMAN_FROM_WAVE) / SHAMAN_DAMAGE_EVERY) as i32;
         let haste = (1. - HASTE_PER_WAVE * self.later()).max(MIN_COOLDOWN);
         let orbiting = self.wave >= ORBIT_FROM_WAVE;
         let mut hits = Vec::new();
@@ -346,6 +537,8 @@ impl Horde {
             s.anim_time += dt;
             s.flash = (s.flash - dt).max(0.);
             s.cooldown -= dt;
+            s.charge_cooldown -= dt;
+            s.scorched -= dt;
             if let Some(t) = &mut s.dead_for {
                 *t += dt;
                 continue;
@@ -358,7 +551,7 @@ impl Horde {
                     landed += 1;
                     let push = if sw.radial { (s.pos - sw.push).normalize_or(vec2(s.facing, 0.)) } else { sw.push };
                     if s.take_hit(sw.damage, push) {
-                        kills.push(s.pos);
+                        kills.push((s.pos, s.kind));
                         continue;
                     }
                 }
@@ -368,6 +561,10 @@ impl Horde {
                 let k = s.knockback * dt;
                 s.walk(k, level);
                 s.knockback *= (1. - 10. * dt).max(0.);
+                continue;
+            }
+            if s.stagger > 0. {
+                s.stagger -= dt;
                 continue;
             }
             if s.age < RISE_TIME {
@@ -383,14 +580,53 @@ impl Horde {
             };
             let toward = if dist > 0.1 { to_player / dist } else { vec2(s.facing, 0.) };
             s.moving = false;
+            if let Some(mut c) = s.charge {
+                c.t += dt;
+                s.charge = Some(c);
+                if c.t < CHARGE_WINDUP {
+                    c.dir = toward;
+                    s.charge = Some(c);
+                    face_player(s);
+                } else if c.t < CHARGE_WINDUP + CHARGE_TIME {
+                    let before = s.pos;
+                    s.walk(c.dir * CHARGE_SPEED * dt, level);
+                    s.moving = true;
+                    if !c.hit && s.pos.distance(player.pos) < 12. * s.kind.scale() {
+                        c.hit = true;
+                        s.charge = Some(c);
+                        let damage = if s.kind == Kind::Boss { CHARGE_DAMAGE + 1 } else { CHARGE_DAMAGE };
+                        if player.hurt(s.pos, damage) {
+                            player_hit = true;
+                        }
+                    }
+                    // Ran into a wall: stunned.
+                    if s.pos.distance(before) < CHARGE_SPEED * dt * 0.3 {
+                        s.charge = None;
+                        s.stagger = BONK;
+                        s.charge_cooldown = CHARGE_COOLDOWN;
+                    }
+                } else {
+                    s.charge = None;
+                    s.charge_cooldown = CHARGE_COOLDOWN;
+                }
+                continue;
+            }
+            let in_charge_range = (CHARGE_MIN..=CHARGE_MAX).contains(&dist);
+            if s.charger && s.attack.is_none() && s.charge_cooldown <= 0. && in_charge_range && player.alive()
+                && level.line_clear(s.pos - vec2(0., 2.), player.pos - vec2(0., 2.))
+            {
+                s.charge = Some(Charge { t: 0., dir: toward, hit: false });
+                face_player(s);
+                continue;
+            }
             if let Some(t) = &mut s.attack {
                 *t += dt;
                 let t = *t;
                 match s.kind {
-                    Kind::Melee | Kind::Tank => {
+                    Kind::Melee | Kind::Tank | Kind::Boss => {
                         if t >= WINDUP && !s.struck {
                             s.struck = true;
-                            if dist <= STRIKE_RANGE && player.hurt(s.pos, s.kind.damage()) {
+                            if dist <= STRIKE_RANGE * s.kind.scale() && player.hurt(s.pos, s.kind.damage()) {
                                 player_hit = true;
                             }
                         }
@@ -402,10 +638,21 @@ impl Horde {
                     Kind::Archer => {
                         if t >= AIM && !s.struck {
                             s.struck = true;
+                            let volley = if s.volley { VOLLEY } else { 1 };
+                            let damage = if s.heavy { HEAVY_ARROW_DAMAGE } else { 1 };
                             for i in 0..volley {
                                 let turn = (i as f32 - (volley - 1) as f32 / 2.) * VOLLEY_SPREAD;
                                 let dir = Vec2::from_angle(turn).rotate(toward);
-                                self.arrows.push(Arrow { pos: s.pos + dir * 6., vel: dir * ARROW_SPEED, life: ARROW_LIFE, fire: false, caster: None, orbit: None });
+                                self.arrows.push(Arrow {
+                                    pos: s.pos + dir * 6.,
+                                    vel: dir * ARROW_SPEED,
+                                    life: ARROW_LIFE,
+                                    fire: false,
+                                    damage,
+                                    heavy: s.heavy,
+                                    caster: None,
+                                    orbit: None,
+                                });
                             }
                         }
                         if t >= AIM + LOOSE {
@@ -425,6 +672,8 @@ impl Horde {
                                     vel: dir * FIREBALL_SPEED,
                                     life: FIREBALL_LIFE,
                                     fire: true,
+                                    damage: 1,
+                                    heavy: false,
                                     caster,
                                     orbit: None,
                                 });
@@ -438,13 +687,14 @@ impl Horde {
                     Kind::Shaman => {
                         if t >= CALL && !s.struck {
                             s.struck = true;
-                            self.flames.push(Flame { pos: player.pos + vec2(gen_range(-8., 8.), gen_range(-6., 6.)), age: 0. });
+                            let (damage, blue) = (fire_damage + s.blue as i32, s.blue);
+                            self.flames.push(Flame { pos: player.pos + vec2(gen_range(-8., 8.), gen_range(-6., 6.)), age: 0., damage, blue });
                             // The others spread around the shaman, one per slice of the circle.
                             let others = FLAMES - 1;
                             for i in 0..others {
                                 let angle = (i as f32 + gen_range(0.2, 0.8)) * std::f32::consts::TAU / others as f32;
                                 let pos = s.pos + Vec2::from_angle(angle) * gen_range(50., FLAME_REACH);
-                                self.flames.push(Flame { pos, age: 0. });
+                                self.flames.push(Flame { pos, age: 0., damage, blue });
                             }
                         }
                         if t >= CALL + CALL_RECOVER {
@@ -458,13 +708,13 @@ impl Horde {
 
             match s.kind.ranged() {
                 None => {
-                    if dist <= ATTACK_RANGE && s.cooldown <= 0. && player.alive() {
+                    if dist <= ATTACK_RANGE * s.kind.scale() && s.cooldown <= 0. && player.alive() {
                         s.attack = Some(0.);
                         s.struck = false;
                         face_player(s);
                         continue;
                     }
-                    if dist <= REACH {
+                    if dist <= REACH * s.kind.scale() {
                         continue;
                     }
                 }
@@ -520,7 +770,7 @@ impl Horde {
             } else if parried {
                 a.life = 0.;
                 hits.push(flying);
-            } else if a.pos.distance(player.pos) < 7. && player.hurt(a.pos - a.vel, 1) {
+            } else if a.pos.distance(player.pos) < 7. && player.hurt(a.pos - a.vel, a.damage) {
                 a.life = 0.;
                 player_hit = true;
             }
@@ -540,8 +790,8 @@ impl Horde {
                     w.hit.push(s.id);
                     hits.push(s.body().center());
                     landed += 1;
-                    if s.take_hit(1, w.dir) {
-                        kills.push(s.pos);
+                    if s.take_hit(w.damage, w.dir) {
+                        kills.push((s.pos, s.kind));
                     }
                 }
             }
@@ -558,14 +808,14 @@ impl Horde {
         for f in &mut self.flames {
             f.age += dt;
             let burning = f.age >= FLAME_WARN;
-            if burning && f.pos.distance(player.pos) < FLAME_RADIUS && player.hurt(f.pos, 1) {
+            if burning && f.pos.distance(player.pos) < FLAME_RADIUS && player.hurt(f.pos, f.damage) {
                 player_hit = true;
             }
         }
         self.flames.retain(|f| f.age < FLAME_WARN + FLAME_BURN);
 
-        for at in kills {
-            self.defeat(at);
+        for (at, kind) in kills {
+            self.defeat(at, kind);
         }
         let mut healed = None;
         for h in &mut self.hearts {
@@ -589,7 +839,13 @@ impl Horde {
             let p = vec2(gen_range(0., size.x), gen_range(0., size.y));
             if p.distance(player) > SPAWN_DISTANCE && level.can_spawn_at(p) {
                 let Some(kind) = self.queue.pop() else { return };
-                let hp = (kind.hp() as f32 * (1. + HP_PER_WAVE * self.later())).round() as i32;
+                let frailty = (EARLY_FRAILTY - self.later() as i32).max(0);
+                let growth = if kind == Kind::Shaman { 0. } else { HP_PER_WAVE * self.later() };
+                let hp = match kind {
+                    Kind::Boss => BOSS_HP * (self.wave / BOSS_EVERY).max(1) as i32,
+                    _ => ((kind.hp() as f32 * (1. + growth)).round() as i32 - frailty).max(1),
+                };
+                let roll = |odds| gen_range(0., 1.) < chance(odds, self.wave);
                 let speedup = (1. + SPEED_PER_WAVE * self.later()).min(MAX_SPEEDUP);
                 self.next_id += 1;
                 self.skeletons.push(Skeleton {
@@ -610,6 +866,14 @@ impl Horde {
                     attack: None,
                     struck: false,
                     cooldown: 0.,
+                    volley: kind == Kind::Archer && roll(VOLLEY_CHANCE),
+                    heavy: kind == Kind::Archer && roll(HEAVY_CHANCE),
+                    blue: kind == Kind::Shaman && roll(BLUE_FIRE_CHANCE),
+                    charger: kind == Kind::Boss || (kind == Kind::Tank && roll(CHARGER_CHANCE)),
+                    charge: None,
+                    charge_cooldown: gen_range(1., 3.),
+                    stagger: 0.,
+                    scorched: 0.,
                 });
                 return;
             }
@@ -651,7 +915,7 @@ impl Horde {
                     (Kind::Archer, None) => "archer_walk",
                     (Kind::Archer, Some(t)) if t < AIM => "archer_aim",
                     (Kind::Archer, Some(_)) => "archer_shoot",
-                    (Kind::Tank, _) => "tank_walk",
+                    (Kind::Tank | Kind::Boss, _) => "tank_walk",
                     (Kind::Mage, None) => "mage_walk",
                     (Kind::Mage, Some(_)) => "mage_cast",
                     (Kind::Shaman, None) => "shaman_walk",
@@ -661,35 +925,45 @@ impl Horde {
                 (sheet.anim(name), (s.age / RISE_TIME).min(1.))
             }
         };
+        let k = s.kind.scale();
         if s.dead_for.is_none() {
             draw_texture_ex(
                 &assets.shadow,
-                (s.pos.x - 5.).round(),
-                (s.pos.y - 2.).round(),
+                (s.pos.x - 5. * k).round(),
+                (s.pos.y - 2. * k).round(),
                 Color::new(1., 1., 1., 0.3 * alpha),
-                DrawTextureParams { dest_size: Some(vec2(10., 3.)), ..Default::default() },
+                DrawTextureParams { dest_size: Some(vec2(10., 3.) * k), ..Default::default() },
             );
         }
         let standing = s.dead_for.is_none() && (s.age < RISE_TIME || !s.moving);
         let frame = if standing && s.attack.is_none() { 1.min(anim.frames - 1) } else { anim.frame_at(s.anim_time) };
         let (lean, mut tint) = match (s.kind, s.attack) {
-            (Kind::Melee | Kind::Tank, Some(t)) if t < WINDUP => (-2. * t / WINDUP, Color::new(1., 0.85, 0.55, 1.)),
-            (Kind::Melee | Kind::Tank, Some(_)) => (4., s.kind.tint()),
+            // A charger paws the ground (flashing), then leans into the rush.
+            (Kind::Tank | Kind::Boss, _) if s.charge.is_some_and(|c| c.t < CHARGE_WINDUP) => {
+                let t = s.charge.map_or(0., |c| c.t);
+                let flash = if (t * 12.) as i32 % 2 == 0 { Color::new(1., 0.45, 0.35, 1.) } else { s.tint() };
+                (-2., flash)
+            }
+            (Kind::Tank | Kind::Boss, _) if s.charge.is_some() => (5., Color::new(1., 0.55, 0.4, 1.)),
+            (Kind::Tank | Kind::Boss, _) if s.stagger > 0. => (((s.stagger * 30.).sin() * 1.5).round(), Color::new(0.75, 0.75, 0.8, 1.)),
+            (Kind::Melee | Kind::Tank | Kind::Boss, Some(t)) if t < WINDUP => (-2. * t / WINDUP, Color::new(1., 0.85, 0.55, 1.)),
+            (Kind::Melee | Kind::Tank | Kind::Boss, Some(_)) => (4., s.tint()),
             // A mage glows brighter as the spell gathers.
             (Kind::Mage, Some(t)) if t < CAST => (0., Color::new(1., 0.55 + 0.4 * t / CAST, 0.3, 1.)),
             // A shaman flickers like embers while calling.
             (Kind::Shaman, Some(t)) if t < CALL => (0., Color::new(1., 0.65 + 0.2 * (t * 18.).sin(), 0.4, 1.)),
-            _ => (0., s.kind.tint()),
+            _ => (0., s.tint()),
         };
         if s.flash > 0. {
             tint = Color::new(1., 0.4, 0.4, 1.);
         }
         tint.a = alpha;
         let sink = if s.dead_for.is_none() { (1. - s.age / RISE_TIME).max(0.) * 8. } else { 0. };
-        let feet = s.pos + vec2(lean * s.facing, sink);
-        sheet.draw(anim, frame, feet, s.facing, tint);
+        let feet = s.pos + vec2(lean * k * s.facing, sink * k);
+        sheet.draw_scaled(anim, frame, feet, s.facing, tint, k);
 
-        if s.dead_for.is_none() && s.age >= RISE_TIME {
+        // The boss's health is on a big bar on screen instead.
+        if s.dead_for.is_none() && s.age >= RISE_TIME && s.kind != Kind::Boss {
             let top = (s.pos.y - sheet.frame.y - 3.).round();
             let left = (s.pos.x - 6.).round();
             draw_rectangle(left - 1., top - 1., 14., 4., Color::from_rgba(30, 20, 26, 220));
@@ -702,8 +976,13 @@ impl Horde {
         for f in self.flames.iter().filter(|f| f.age < FLAME_WARN) {
             let t = f.age / FLAME_WARN;
             let blink = if (f.age * 10.) as i32 % 2 == 0 { 1. } else { 0.7 };
-            draw_ellipse(f.pos.x, f.pos.y, FLAME_RADIUS * t, FLAME_RADIUS * t * 0.5, 0., Color::new(0.9, 0.3, 0.1, 0.35 * blink));
-            draw_ellipse_lines(f.pos.x, f.pos.y, FLAME_RADIUS, FLAME_RADIUS * 0.5, 0., 1., Color::new(1., 0.45, 0.15, 0.8 * blink));
+            let (fill, ring) = if f.blue {
+                (Color::new(0.15, 0.4, 0.95, 0.35 * blink), Color::new(0.4, 0.7, 1., 0.8 * blink))
+            } else {
+                (Color::new(0.9, 0.3, 0.1, 0.35 * blink), Color::new(1., 0.45, 0.15, 0.8 * blink))
+            };
+            draw_ellipse(f.pos.x, f.pos.y, FLAME_RADIUS * t, FLAME_RADIUS * t * 0.5, 0., fill);
+            draw_ellipse_lines(f.pos.x, f.pos.y, FLAME_RADIUS, FLAME_RADIUS * 0.5, 0., 1., ring);
         }
     }
 
@@ -753,19 +1032,31 @@ impl Horde {
                 continue;
             }
             let angle = a.vel.y.atan2(a.vel.x);
-            sheet.draw_rotated(anim, 0, flying, angle, Color::new(1., 1., 1., alpha));
+            if a.heavy {
+                // A golden glint trailing behind the heavy arrows.
+                let back = a.vel.normalize_or_zero() * 5.;
+                draw_circle((flying.x - back.x).round(), (flying.y - back.y).round(), 2., Color::new(1., 0.8, 0.25, 0.45 * alpha));
+                sheet.draw_rotated(anim, 0, flying, angle, Color::new(1., 0.78, 0.25, alpha));
+            } else {
+                sheet.draw_rotated(anim, 0, flying, angle, Color::new(1., 1., 1., alpha));
+            }
         }
         // Burning spots: a scorched patch and a flickering column of fire.
         for f in self.flames.iter().filter(|f| f.age >= FLAME_WARN) {
             let t = (f.age - FLAME_WARN) / FLAME_BURN;
             let fade = 1. - t * t;
-            draw_ellipse(f.pos.x, f.pos.y, FLAME_RADIUS, FLAME_RADIUS * 0.5, 0., Color::new(0.35, 0.08, 0.04, 0.5 * fade));
+            let scorch = if f.blue { Color::new(0.05, 0.1, 0.3, 0.5 * fade) } else { Color::new(0.35, 0.08, 0.04, 0.5 * fade) };
+            draw_ellipse(f.pos.x, f.pos.y, FLAME_RADIUS, FLAME_RADIUS * 0.5, 0., scorch);
             let height = 26. * (t * 6.).min(1.);
             for k in 0..6 {
                 let up = k as f32 / 5.;
                 let sway = ((f.age * 25. + k as f32 * 1.7).sin() * 2.).round();
                 let r = (FLAME_RADIUS * 0.8 * (1. - up * 0.75)).max(1.5);
-                let color = Color::new(1., 0.25 + 0.65 * up, 0.08 + 0.3 * up, 0.85 * fade);
+                let color = if f.blue {
+                    Color::new(0.2 + 0.6 * up, 0.45 + 0.45 * up, 1., 0.85 * fade)
+                } else {
+                    Color::new(1., 0.25 + 0.65 * up, 0.08 + 0.3 * up, 0.85 * fade)
+                };
                 draw_circle((f.pos.x + sway).round(), (f.pos.y - height * up).round(), r, color);
             }
         }

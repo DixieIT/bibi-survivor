@@ -11,7 +11,7 @@ cargo run --release
 
 Pick a map from the menu. Controls: **WASD/arrows** move, **Shift** sprint, **J/Space** attack
 (in the held direction, chaining a 3-hit combo), **E** dash and **Q** sword vortex (once unlocked),
-**1/2/3** pick a power-up, **F5** restart, **Esc** back to the menu.
+**1/2/3** pick a power-up, **F5** restart, **Esc** pause (back to the menu, where you can resume).
 
 ## Features
 
@@ -20,6 +20,10 @@ Pick a map from the menu. Controls: **WASD/arrows** move, **Shift** sprint, **J/
 - Skeletons that path around obstacles; melee ones lunge, archers keep their distance and shoot (in volleys from wave 4),
   and from wave 5 sturdy tanks and fireball-casting mages join in
 - Stamina, health and heart drops
+- A boss every tenth wave, the Bone Colossus, and a companion to pick before the first one
+  (a life-draining bat, circling will-o'-wisps or a raven that hunts archers and casters), levelled up like a power-up
+- A best run per map (highest wave, then skeletons slain). **Esc** pauses to the menu, where you can resume; the run is also
+  saved at the start of every wave, so it can be resumed after quitting. Both live in `%APPDATA%/bibi-survivor/save.json`
 
 ## Project layout
 
@@ -43,4 +47,5 @@ Feel free to add maps! Create a folder `assets/maps/<name>/` with:
   dark, `light <x> <y> <radius> [fire|torch|glow]` (fires and torches flicker and throw embers).
 - `overlay.png` + `overlays.txt` (optional): bits of the map, such as tree crowns or roofs, drawn over
   characters standing behind them. See `assets/maps/town/` for an example; `tools/make_town_map.py`
-  and `tools/make_ruins_map.py` write them.
+  and `tools/make_ruins_map.py` write them. Each line can end with the cut-out's position in `overlay.png`,
+  so overlapping cut-outs (a tree in front of a house) keep their own pixels; `assets/maps/ruins/` does this.

@@ -15,8 +15,11 @@ const COMBO_WINDOW: f32 = 0.4;
 /// Animation name, sword reach and hitbox height for each hit of the combo.
 const COMBO: [(&str, f32, f32); 3] = [("attack1", 20., 18.), ("attack2", 18., 24.), ("attack3", 26., 10.)];
 pub const MAX_HP: i32 = 10;
-/// After being hit she can't be hit again for this long (and blinks).
+/// After being hit she can't be hit again for this long (and blinks); shorter after
+/// wave `LATE_WAVE`, when the horde gets dense.
 const INVULNERABLE: f32 = 0.8;
+const INVULNERABLE_LATE: f32 = 0.5;
+const LATE_WAVE: u32 = 10;
 const KNOCKBACK: f32 = 150.;
 pub const MAX_STAMINA: f32 = 100.;
 /// Slash level 2: longer, taller swing. Level 3: double damage. Level 4: every swing also throws a wave.
@@ -99,6 +102,8 @@ pub struct Player {
     swing_aim: Vec2,
     pub hp: i32,
     invulnerable: f32,
+    /// How long the invulnerability after a hit lasts in the current wave.
+    invulnerable_for: f32,
     knockback: Vec2,
     pub stamina: f32,
     stamina_delay: f32,
@@ -136,6 +141,7 @@ impl Player {
             swing_aim: vec2(1., 0.),
             hp: MAX_HP,
             invulnerable: 0.,
+            invulnerable_for: INVULNERABLE,
             knockback: Vec2::ZERO,
             stamina: MAX_STAMINA,
             stamina_delay: 0.,
@@ -190,6 +196,11 @@ impl Player {
         self.hp > 0
     }
 
+    /// Sets how long she stays untouchable after a hit, which depends on the wave.
+    pub fn set_wave(&mut self, wave: u32) {
+        self.invulnerable_for = if wave > LATE_WAVE { INVULNERABLE_LATE } else { INVULNERABLE };
+    }
+
     /// Takes a hit worth `damage` from an enemy standing at `from`. Returns false if she
     /// couldn't be hurt right now (still blinking from the last hit, dashing, or dead).
     pub fn hurt(&mut self, from: Vec2, damage: i32) -> bool {
@@ -198,7 +209,7 @@ impl Player {
         }
         let away = (self.pos - from).normalize_or_zero();
         let away = if away == Vec2::ZERO { vec2(-self.facing, 0.) } else { away };
-        self.invulnerable = INVULNERABLE;
+        self.invulnerable = self.invulnerable_for;
         if self.shield > 0 {
             // The shield takes the hit instead of her, and she's pushed back less.
             self.shield -= 1;
@@ -411,7 +422,7 @@ impl Player {
             (reach * 0.85, reach * 0.85)
         };
         let center = self.pos - vec2(0., 9.) + aim * reach * 0.55;
-        let damage = if self.slash_level() >= 3 { 2 } else { 1 };
+        let damage = self.upgrades.swing_damage();
         Some(Swing { hitbox: Rect::new(center.x - w / 2., center.y - h / 2., w, h), id: self.swing_id, push: aim, damage, radial: false })
     }
 
@@ -436,7 +447,7 @@ impl Player {
             Color::new(0.85, 0.95, 1., 0.6)
         } else if self.shield_flash > 0.15 {
             Color::new(0.6, 0.85, 1., 1.)
-        } else if self.invulnerable > INVULNERABLE - 0.15 {
+        } else if self.invulnerable > self.invulnerable_for - 0.15 {
             Color::new(1., 0.4, 0.4, 1.)
         } else {
             WHITE

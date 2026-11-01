@@ -103,13 +103,20 @@ impl SpriteSheet {
     }
 
     pub fn draw(&self, anim: Anim, frame: u32, feet: Vec2, facing: f32, tint: Color) {
+        self.draw_scaled(anim, frame, feet, facing, tint, 1.);
+    }
+
+    /// Drawn `scale` times bigger, still standing on `feet`.
+    pub fn draw_scaled(&self, anim: Anim, frame: u32, feet: Vec2, facing: f32, tint: Color, scale: f32) {
+        let size = self.frame * scale;
         draw_texture_ex(
             &self.texture,
-            (feet.x - self.frame.x / 2.).round(),
-            (feet.y - (self.frame.y - self.feet)).round(),
+            (feet.x - size.x / 2.).round(),
+            (feet.y - (self.frame.y - self.feet) * scale).round(),
             tint,
             DrawTextureParams {
                 source: Some(self.source(anim, frame)),
+                dest_size: Some(size),
                 flip_x: facing < 0.,
                 ..Default::default()
             },

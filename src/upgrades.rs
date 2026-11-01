@@ -1,3 +1,5 @@
+use crate::pets::{Pet, MAX_PET_LEVEL};
+
 /// Dash cooldown at dash level 1, 2 and 3.
 pub const DASH_COOLDOWN: [f32; 3] = [1.6, 1.2, 0.8];
 /// Chance per life steal level that a blow that lands heals her 1 HP.
@@ -22,9 +24,28 @@ pub enum Offer {
     VortexCost,
     VortexDamage,
     Stamina,
+    /// Once the slash is fully evolved (level 4): more damage up close, from the blade...
+    BladeDamage,
+    /// ...or at range, from the slash waves.
+    WaveDamage,
+    /// Taking a companion: offered (all three) once, before the first boss.
+    Companion(Pet),
+    /// Levelling up the companion she has.
+    PetUpgrade(Pet),
 }
 
-const ALL: [Offer; 8] = [Offer::Slash, Offer::Shield, Offer::Dash, Offer::LifeSteal, Offer::Vortex, Offer::VortexCost, Offer::VortexDamage, Offer::Stamina];
+const ALL: [Offer; 10] = [
+    Offer::Slash,
+    Offer::Shield,
+    Offer::Dash,
+    Offer::LifeSteal,
+    Offer::Vortex,
+    Offer::VortexCost,
+    Offer::VortexDamage,
+    Offer::Stamina,
+    Offer::BladeDamage,
+    Offer::WaveDamage,
+];
 
 impl Offer {
     pub fn title(self) -> &'static str {
@@ -37,11 +58,16 @@ impl Offer {
             Offer::VortexCost => "Vortex: cheaper",
             Offer::VortexDamage => "Vortex: stronger",
             Offer::Stamina => "Stamina",
+            Offer::BladeDamage => "Blade damage",
+            Offer::WaveDamage => "Wave damage",
+            Offer::Companion(pet) | Offer::PetUpgrade(pet) => pet.name(),
         }
     }
 
     fn max(self) -> u32 {
         match self {
+            Offer::Companion(_) => 1,
+            Offer::PetUpgrade(_) => MAX_PET_LEVEL,
             Offer::Vortex => 1,
             Offer::VortexDamage => 2,
             Offer::Stamina => 5,
@@ -51,7 +77,8 @@ impl Offer {
 }
 
 /// Power-up levels taken this run (0 = not taken).
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Upgrades {
     pub slash: u32,
     pub shield: u32,
@@ -61,6 +88,11 @@ pub struct Upgrades {
     pub vortex_cost: u32,
     pub vortex_damage: u32,
     pub stamina: u32,
+    pub blade_damage: u32,
+    pub wave_damage: u32,
+    pub pet: Option<Pet>,
+    /// 1 once she has a pet.
+    pub pet_level: u32,
 }
 
 impl Upgrades {
@@ -74,6 +106,10 @@ impl Upgrades {
             Offer::VortexCost => self.vortex_cost,
             Offer::VortexDamage => self.vortex_damage,
             Offer::Stamina => self.stamina,
+            Offer::BladeDamage => self.blade_damage,
+            Offer::WaveDamage => self.wave_damage,
+            Offer::Companion(pet) => (self.pet == Some(pet)) as u32,
+            Offer::PetUpgrade(_) => self.pet_level,
         }
     }
 
@@ -87,16 +123,28 @@ impl Upgrades {
             Offer::VortexCost => &mut self.vortex_cost,
             Offer::VortexDamage => &mut self.vortex_damage,
             Offer::Stamina => &mut self.stamina,
+            Offer::BladeDamage => &mut self.blade_damage,
+            Offer::WaveDamage => &mut self.wave_damage,
+            Offer::Companion(_) | Offer::PetUpgrade(_) => &mut self.pet_level,
         }
+    }
+
+    /// The pick before the first boss: one of the three companions.
+    pub fn companions() -> Vec<Offer> {
+        Pet::ALL.into_iter().map(Offer::Companion).collect()
     }
 
     /// Up to three different power-ups she can still take, picked at random.
     pub fn offers(&self) -> Vec<Offer> {
         let has_vortex = self.vortex > 0;
+        let slash_evolved = self.slash >= Offer::Slash.max();
+        let pet_upgrade = self.pet.map(Offer::PetUpgrade);
         let mut open: Vec<Offer> = ALL
             .into_iter()
+            .chain(pet_upgrade)
             .filter(|&o| self.level(o) < o.max())
             .filter(|&o| !matches!(o, Offer::VortexCost | Offer::VortexDamage) || has_vortex)
+            .filter(|&o| !matches!(o, Offer::BladeDamage | Offer::WaveDamage) || slash_evolved)
             .collect();
         crate::shuffle(&mut open);
         open.truncate(3);
@@ -104,6 +152,9 @@ impl Upgrades {
     }
 
     pub fn take(&mut self, offer: Offer) {
+        if let Offer::Companion(pet) = offer {
+            self.pet = Some(pet);
+        }
         *self.level_mut(offer) += 1;
     }
 
@@ -129,7 +180,22 @@ impl Upgrades {
             Offer::VortexCost => format!("Vortex costs {} stamina (now {})", Self::vortex_cost_at(next), self.vortex_cost()),
             Offer::VortexDamage => format!("Vortex deals {} damage (now {})", Self::vortex_damage_at(next), self.vortex_damage()),
             Offer::Stamina => format!("Max stamina +{}", STAMINA_BONUS),
+            Offer::BladeDamage => format!("Close-range swings deal {} damage (now {})", self.swing_damage() + 1, self.swing_damage()),
+            Offer::WaveDamage => format!("Slash waves deal {} damage (now {})", self.slash_wave_damage() + 1, self.slash_wave_damage()),
+            Offer::Companion(pet) => pet.describe(1),
+            Offer::PetUpgrade(pet) => pet.describe(next),
         }
+    }
+
+    /// The blade's damage up close: doubled at slash level 3, then one more per blade upgrade.
+    pub fn swing_damage(&self) -> i32 {
+        let base = if self.slash >= 2 { 2 } else { 1 };
+        base + self.blade_damage as i32
+    }
+
+    /// Damage of each slash wave (slash level 4), one more per wave upgrade.
+    pub fn slash_wave_damage(&self) -> i32 {
+        1 + self.wave_damage as i32
     }
 
     /// Two hits at level 1, one more per level.

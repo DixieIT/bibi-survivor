@@ -2,6 +2,8 @@
 //! pixel art on the same grid as the game, with a small hand-made pixel font.
 
 use crate::assets::{MapAssets, MapInfo};
+use crate::save::Score;
+use crate::pets::Pet;
 use crate::player::{Player, MAX_HP};
 use crate::upgrades::Offer;
 use macroquad::miniquad::{BlendFactor, BlendState, Equation, PipelineParams, ShaderSource};
@@ -136,6 +138,13 @@ const SWORD: [&str; 9] = [
 const DASH: [&str; 7] = ["kk..kk...", "kck.kck..", ".kck.kck.", "..kck.kck", ".kck.kck.", "kck.kck..", "kk..kk..."];
 const DROP: [&str; 8] = ["...k...", "..krk..", ".krrrk.", ".kprrk.", "kprrrRk", "krrrrRk", ".kRRRk.", "..kkk.."];
 const SWIRL: [&str; 9] = ["..kkkkk..", ".kwwwwwk.", "kwk...kwk", "kwk....k.", "kwk..kkkk", "kwk...kwk", ".kwk..kk.", "..kwwwk..", "...kkk..."];
+const BLADE: [&str; 11] = [
+    "...k...", "..kwk..", "..kwk..", "..kwk..", "..kwk..", "..kwk..", "kkyyykk", "kyyyyyk", "..kbk..", "..kyk..", "...k...",
+];
+const BAT: [&str; 6] = ["k.......k", "Ck.....kC", "CCk.k.kCC", ".CCkCkCC.", "..CCrCC..", "...kkk..."];
+const WISP: [&str; 8] = ["...c...", "..cwc..", ".cwwwc.", ".cwwwc.", "cwwwwwc", "cwwwwwc", ".cwwwc.", "..ccc.."];
+const RAVEN: [&str; 6] = ["kk.....kk", ".Ck...kC.", "..CkkkC..", "..kCCCkrk", "...CCCkky", "....kk..."];
+const CRESCENT: [&str; 9] = ["...kkkk..", "..kcccck.", ".kcckkkk.", "kcck.....", "kwck.....", "kcck.....", ".kcckkkk.", "..kcccck.", "...kkkk.."];
 
 fn icon_for(offer: Offer) -> &'static [&'static str] {
     match offer {
@@ -145,6 +154,13 @@ fn icon_for(offer: Offer) -> &'static [&'static str] {
         Offer::LifeSteal => &DROP,
         Offer::Vortex | Offer::VortexCost | Offer::VortexDamage => &SWIRL,
         Offer::Stamina => &BOLT,
+        Offer::BladeDamage => &BLADE,
+        Offer::WaveDamage => &CRESCENT,
+        Offer::Companion(pet) | Offer::PetUpgrade(pet) => match pet {
+            Pet::Bat => &BAT,
+            Pet::Wisp => &WISP,
+            Pet::Raven => &RAVEN,
+        },
     }
 }
 
@@ -359,6 +375,15 @@ pub fn draw_hud(ui: &Ui, s: &Status) {
     if up.stamina > 0 {
         slots.push((Offer::Stamina, up.stamina, None, 0.));
     }
+    if up.blade_damage > 0 {
+        slots.push((Offer::BladeDamage, up.blade_damage, None, 0.));
+    }
+    if up.wave_damage > 0 {
+        slots.push((Offer::WaveDamage, up.wave_damage, None, 0.));
+    }
+    if let Some(pet) = up.pet {
+        slots.push((Offer::PetUpgrade(pet), up.pet_level, None, 0.));
+    }
     let size = 20.;
     let mut x = ui.w - 6. - slots.len() as f32 * (size + 3.) + 3.;
     for (offer, level, key, cooldown) in slots {
@@ -388,13 +413,21 @@ pub fn draw_hud(ui: &Ui, s: &Status) {
 }
 
 /// The end-of-wave pick: three parchment cards in wooden frames, each with its key on a wax seal.
-pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, time: f32) {
+/// `more` when another pick follows this one (after a boss).
+pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, more: bool, time: f32) {
     draw_rectangle(0., 0., screen_width(), screen_height(), Color::new(0.02, 0.01, 0.02, 0.72));
-    let title = format!("WAVE {wave} CLEARED");
+    let title = if crate::enemies::boss_wave(wave) { "COLOSSUS SLAIN".to_string() } else { format!("WAVE {wave} CLEARED") };
     let tw = text_width(&title) * 2. + 40.;
     ui.banner(ui.w / 2., 46., tw, 24.);
     ui.title_text(&title, (ui.w / 2. - text_width(&title)).round(), 51., 2.);
-    ui.text_centered("CHOOSE A BOON", ui.w / 2., 80., 1., GOLD);
+    let companions = offers.iter().any(|o| matches!(o, Offer::Companion(_)));
+    let subtitle = match (companions, more) {
+        (true, true) => "A COMPANION JOINS YOU: CHOOSE ONE (A BOON FOLLOWS)",
+        (true, false) => "A COMPANION JOINS YOU: CHOOSE ONE",
+        (false, true) => "CHOOSE A BOON (ONE MORE FOLLOWS)",
+        (false, false) => "CHOOSE A BOON",
+    };
+    ui.text_centered(subtitle, ui.w / 2., 80., 1., GOLD);
     let (cw, ch, gap) = (132., 150., 10.);
     let total = offers.len() as f32 * cw + (offers.len() as f32 - 1.) * gap;
     for (i, &offer) in offers.iter().enumerate() {
@@ -413,6 +446,7 @@ pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, time: 
         let rank = player.upgrades.next_level(offer) + (offer == Offer::Slash) as u32;
         let rank = match offer {
             Offer::VortexCost | Offer::VortexDamage => "UPGRADE".to_string(),
+            Offer::Companion(_) => "COMPANION".to_string(),
             _ if rank == 1 => "NEW".to_string(),
             _ => format!("RANK {}", roman(rank)),
         };
@@ -569,14 +603,35 @@ impl Ui {
     }
 }
 
-pub fn draw_game_over(ui: &Ui, wave: u32, defeated: u32, time: f32) {
+/// The boss's health, on a long bar along the bottom of the screen.
+pub fn draw_boss_bar(ui: &Ui, hp: i32, max: i32) {
+    let (w, y) = (300., ui.h - 40.);
+    let x = (ui.w / 2. - w / 2.).round();
+    ui.frame(x - 8., y - 14., w + 16., 30.);
+    ui.text_centered("THE BONE COLOSSUS", ui.w / 2., y - 9., 1., GOLD);
+    ui.bar(x, y + 1., w, 7., hp.max(0) as f32 / max as f32, [BLOOD, rgb(236, 110, 96), rgb(118, 22, 26)], 10);
+}
+
+fn record_line(best: Score) -> String {
+    format!("BEST: WAVE {} * {} SLAIN", best.wave, best.defeated)
+}
+
+pub fn draw_game_over(ui: &Ui, wave: u32, defeated: u32, best: Option<Score>, new_record: bool, time: f32) {
     draw_rectangle(0., 0., screen_width(), screen_height(), Color::new(0.08, 0.01, 0.02, 0.72));
     let y = ui.h / 2. - 40.;
     ui.text_centered("YOU HAVE FALLEN", ui.w / 2., y, 4., rgb(186, 34, 34));
     ui.rect(ui.w / 2. - 90., y + 36., 180., 1., GOLD_DARK);
     ui.text_centered(&format!("REACHED WAVE {wave} * {defeated} SKELETONS SLAIN"), ui.w / 2., y + 44., 1., PARCHMENT);
     let pulse = 0.6 + 0.4 * (time * 4.).sin();
-    ui.text_centered("PRESS F5 TO RISE AGAIN", ui.w / 2., y + 62., 1., alpha(GOLD, pulse));
+    if new_record {
+        let title = "NEW RECORD!";
+        let tw = text_width(title) * 2. + 28.;
+        ui.banner(ui.w / 2., y + 58., tw, 22.);
+        ui.title_text(title, (ui.w / 2. - text_width(title)).round(), y + 62., 2.);
+    } else if let Some(best) = best {
+        ui.text_centered(&record_line(best), ui.w / 2., y + 62., 1., GOLD);
+    }
+    ui.text_centered("PRESS F5 TO RISE AGAIN", ui.w / 2., y + 92., 1., alpha(GOLD, pulse));
 }
 
 /// Where things sit on menu.png, as fractions of its size: the torches' flames and
@@ -606,7 +661,8 @@ impl MenuArt {
     }
 }
 
-pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], selected: usize, preview: &MapAssets) {
+/// `cursor` is the highlighted row; `resume` is the wave of a run to resume, shown as row 0.
+pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], cursor: usize, resume: Option<u32>, preview: &MapAssets, best: Option<Score>) {
     clear_background(BLACK);
     let (sw, sh) = (screen_width(), screen_height());
     let u = (sw / 640.).min(sh / 360.).floor().max(1.);
@@ -644,16 +700,31 @@ pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], selected: usize, preview: &Map
     ui.blob(cx, dy + 1., 3., GOLD);
     ui.rect(cx - 1., dy - 1., 1., 1., GOLD_LIGHT);
     ui.text_centered("CHOOSE THY DESTINATION", cx, 106., 1., PARCHMENT_DIM);
-    for (i, map) in maps.iter().enumerate() {
+    // A run to resume comes first, then the maps to start afresh on.
+    let rows: Vec<(String, Color)> = resume
+        .map(|wave| (format!("RESUME WAVE {wave}"), GOLD))
+        .into_iter()
+        .chain(maps.iter().map(|m| (m.title.to_uppercase(), alpha(PARCHMENT_DIM, 0.85))))
+        .collect();
+    for (i, (name, color)) in rows.iter().enumerate() {
         let y = 128. + i as f32 * 26.;
-        let name = map.title.to_uppercase();
-        if i == selected {
-            ui.banner(cx, y - 5., text_width(&name) * 2. + 40., 22.);
-            ui.text_centered(&name, cx, y, 2., PARCHMENT);
+        if i == cursor {
+            ui.banner(cx, y - 5., text_width(name) * 2. + 40., 22.);
+            ui.text_centered(name, cx, y, 2., PARCHMENT);
         } else {
-            ui.text_centered(&name, cx, y, 2., alpha(PARCHMENT_DIM, 0.85));
+            ui.text_centered(name, cx, y, 2., *color);
         }
     }
+    // The highlighted map's record, on a dark plaque under the list.
+    let (record, color) = match best {
+        Some(best) => (record_line(best), GOLD),
+        None => ("NO RECORD YET".to_string(), PARCHMENT_DIM),
+    };
+    let ry = 128. + rows.len() as f32 * 26. + 6.;
+    let rw = text_width(&record) + 22.;
+    ui.rect((cx - rw / 2.).round(), ry - 3., rw, 13., alpha(OUTLINE, 0.75));
+    ui.icon(&SKULL, (cx - rw / 2.).round() + 3., ry - 1., 1., best.is_none());
+    ui.text(&record, (cx - rw / 2.).round() + 13., ry, 1., color);
 
     // The highlighted map on the paper inside the frame, keeping its shape.
     let paper = Rect::new(back.x + MENU_PAPER.x * back.w, back.y + MENU_PAPER.y * back.h, MENU_PAPER.w * back.w, MENU_PAPER.h * back.h);

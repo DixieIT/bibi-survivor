@@ -711,11 +711,19 @@ skull(sd, 5, 1)
 put(sc, 150 - 8, 600 - 25, baseline=600, name='scarecrow')
 
 # Dead trees: rings of them in the forest edge, scattered ones across the open ground.
+# A whole tree, crown and all, must stay clear of buildings and props, or it grows
+# through their walls and hides her as she walks past.
 built = taken & ~forest
+
+
+def crown_clear(x, y):
+    return not built[max(0, y - 95):y + 16, max(0, x - 36):x + 36].any()
+
+
 trees = []
 for _ in range(900):
     x, y = rng.randrange(8, W - 8), rng.randrange(20, H - 2)
-    if edge_dist[y, x] < 46 and not road_full[y, x] and not built[max(0, y - 30):y + 10, max(0, x - 20):x + 20].any() and not any(abs(x - ox) < 22 and abs(y - oy) < 18 for ox, oy in trees):
+    if edge_dist[y, x] < 46 and not road_full[y, x] and crown_clear(x, y) and not any(abs(x - ox) < 22 and abs(y - oy) < 18 for ox, oy in trees):
         trees.append((x, y))
         plant_tree(x, y, rng.uniform(0.75, 1.15), overlay_ok=edge_dist[y, x] > 20)
 placed = 0
@@ -723,7 +731,7 @@ for _ in range(3000):
     if placed >= 34:
         break
     x, y = rng.randrange(60, W - 60), rng.randrange(80, H - 50)
-    if free(x - 26, y - 22, x + 26, y + 16):
+    if free(x - 26, y - 22, x + 26, y + 16) and crown_clear(x, y):
         plant_tree(x, y, rng.uniform(0.7, 1.05))
         placed += 1
 
@@ -769,22 +777,35 @@ for _ in range(150):
         claim(x - 6, y - 18, x + 6, y + 3)
 
 # ---------------------------------------------------------------- compose
+cutouts = []  # each overlay's own pixels, packed into overlay.png below
 for baseline, sprite, x, y, name in sorted(objects, key=lambda o: o[0]):
     mapimg.alpha_composite(sprite, (max(0, x), max(0, y)), (max(0, -x), max(0, -y)))
     if name:
-        overlay.alpha_composite(sprite, (max(0, x), max(0, y)), (max(0, -x), max(0, -y)))
         bx, by = max(0, x), max(0, y)
         bw, bh = min(W, x + sprite.width) - bx, min(H, baseline) - by
         if bw > 0 and bh > 0:
             overlays.append((name, (x, baseline, x + sprite.width, baseline), (bx, by, bw, bh)))
+            cutouts.append(sprite.crop((bx - x, by - y, bx - x + bw, by - y + bh)))
+
+# Pack the cut-outs side by side in rows, so none of them carries pixels of another
+# that overlaps it on the map (a tree in front of a house drawing the house's wall).
+sources, sx, sy, row_h = [], 0, 0, 0
+for cut in cutouts:
+    if sx + cut.width > W:
+        sx, sy, row_h = 0, sy + row_h + 1, 0
+    sources.append((sx, sy))
+    sx, row_h = sx + cut.width + 1, max(row_h, cut.height)
+overlay = Image.new('RGBA', (W, max(1, sy + row_h)))
+for cut, pos in zip(cutouts, sources):
+    overlay.paste(cut, pos)
 
 mapimg.convert('RGB').save(OUT + 'map.png', optimize=True)
 collision.save(OUT + 'collision.png', optimize=True)
 overlay.save(OUT + 'overlay.png', optimize=True)
 with open(OUT + 'overlays.txt', 'w', newline='\n') as f:
-    f.write('# <name> <baseline x0 y0 x1 y1> <bounds x y w h>, written by tools/make_ruins_map.py\n')
-    for name, (x0, y0, x1, y1), (bx, by, bw, bh) in overlays:
-        f.write(f'{name} {x0} {y0} {x1} {y1} {bx} {by} {bw} {bh}\n')
+    f.write('# <name> <baseline x0 y0 x1 y1> <bounds x y w h> <source x y in overlay.png>, written by tools/make_ruins_map.py\n')
+    for (name, (x0, y0, x1, y1), (bx, by, bw, bh)), (srcx, srcy) in zip(overlays, sources):
+        f.write(f'{name} {x0} {y0} {x1} {y1} {bx} {by} {bw} {bh} {srcx} {srcy}\n')
 with open(OUT + 'map.txt', 'w', newline='\n') as f:
     f.write('# Map settings, written by tools/make_ruins_map.py.\n'
             '# night/fog/ash: 0..1. light <x> <y> <radius> [fire|torch|glow]: lights in the dark.\n'

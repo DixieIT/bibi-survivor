@@ -24,7 +24,15 @@ pub struct Swing {
 pub struct Overlay {
     baseline: (Vec2, Vec2),
     bounds: Rect,
+    /// Where its pixels sit in overlay.png: by default right where they go on the map.
+    source: Vec2,
+    /// 0 = solid; towards 1 it turns see-through, while she's behind it.
+    fade: f32,
 }
+
+/// How see-through a cut-out gets with her behind it, and how fast it fades (per second).
+const FADED_ALPHA: f32 = 0.4;
+const FADE_RATE: f32 = 10.;
 
 impl Overlay {
     pub fn hides(&self, feet: Vec2) -> bool {
@@ -39,9 +47,19 @@ impl Overlay {
         Rect::new(b.x - 32., b.y, b.w + 64., b.h + 40.).contains(feet)
     }
 
+    /// Fades out while she stands behind it, so she can still be seen; back in as she leaves.
+    pub fn update_fade(&mut self, feet: Vec2, dt: f32) {
+        let body = Rect::new(feet.x - 6., feet.y - 22., 12., 22.);
+        let behind = self.near(feet) && self.hides(feet) && self.bounds.overlaps(&body);
+        let target = if behind { 1. } else { 0. };
+        self.fade += (target - self.fade) * (1. - (-FADE_RATE * dt).exp());
+    }
+
     pub fn draw(&self, assets: &MapAssets) {
         let b = self.bounds;
-        draw_texture_ex(&assets.overlay, b.x, b.y, WHITE, DrawTextureParams { source: Some(b), ..Default::default() });
+        let source = Rect::new(self.source.x, self.source.y, b.w, b.h);
+        let tint = Color::new(1., 1., 1., 1. - (1. - FADED_ALPHA) * self.fade);
+        draw_texture_ex(&assets.overlay, b.x, b.y, tint, DrawTextureParams { source: Some(source), ..Default::default() });
     }
 }
 
@@ -96,8 +114,11 @@ impl Level {
 
         for line in assets.overlays.lines() {
             let parts: Vec<f32> = line.split('#').next().unwrap_or("").split_whitespace().skip(1).filter_map(|p| p.parse().ok()).collect();
-            if let [x0, y0, x1, y1, bx, by, bw, bh] = parts[..] {
-                level.overlays.push(Overlay { baseline: (vec2(x0, y0), vec2(x1, y1)), bounds: Rect::new(bx, by, bw, bh) });
+            // An optional source position lets each cut-out have pixels of its own, so
+            // drawing one never brings along bits of another that overlaps it on the map.
+            if let [x0, y0, x1, y1, bx, by, bw, bh, ref src @ ..] = parts[..] {
+                let source = if let [sx, sy] = src { vec2(*sx, *sy) } else { vec2(bx, by) };
+                level.overlays.push(Overlay { baseline: (vec2(x0, y0), vec2(x1, y1)), bounds: Rect::new(bx, by, bw, bh), source, fade: 0. });
             }
         }
         for line in assets.settings.lines() {
