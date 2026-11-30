@@ -287,7 +287,9 @@ impl Player {
         }
 
         self.idle_time = 0.;
-        if input.dir.x != 0. {
+        // Only turn around for a clear sideways push, so an analog stick held
+        // mostly up/down doesn't make her flip back and forth.
+        if input.dir.x.abs() > 0.3 {
             self.facing = input.dir.x.signum();
         }
         self.set_state(State::Walk);

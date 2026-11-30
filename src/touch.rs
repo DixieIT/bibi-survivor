@@ -1,7 +1,8 @@
 //! On-screen touch controls, for phones (e.g. a flip phone's cover screen).
 //!
-//! Left half of the screen: a floating joystick that appears where the thumb lands.
-//! Pushing it all the way out sprints. Right half: tap to attack.
+//! Left half of the screen: a floating, analog joystick that appears where the thumb
+//! lands and follows it past the rim.
+//! Pushing it near the rim sprints (with hysteresis). Right half: tap to attack.
 //! A small button in the top-right corner goes back to the menu.
 
 use macroquad::prelude::*;
@@ -11,12 +12,15 @@ use std::sync::Mutex;
 const STICK_RADIUS: f32 = 0.13;
 /// Below this fraction of the radius the stick is ignored.
 const DEAD_ZONE: f32 = 0.18;
-/// Past this fraction of the radius the player sprints.
+/// Past this fraction of the radius the player starts sprinting...
 const SPRINT_AT: f32 = 0.85;
+/// ...and keeps sprinting until the thumb comes back under this one (hysteresis,
+/// so a thumb resting near the threshold doesn't flicker between walk and sprint).
+const SPRINT_UNTIL: f32 = 0.7;
 
 #[derive(Clone, Copy, Default)]
 pub struct TouchInput {
-    /// Movement direction (one of 8, unit length), or zero.
+    /// Movement direction (analog, unit length), or zero inside the dead zone.
     pub dir: Vec2,
     pub sprint: bool,
     /// A new touch on the attack side this frame.
@@ -31,6 +35,7 @@ struct Stick {
     id: u64,
     origin: Vec2,
     pos: Vec2,
+    sprinting: bool,
 }
 
 #[derive(Default)]
@@ -87,7 +92,7 @@ pub fn update() {
             input.menu = true;
         } else if t.position.x < screen_width() / 2. {
             if s.stick.is_none() {
-                s.stick = Some(Stick { id: t.id, origin: t.position, pos: t.position });
+                s.stick = Some(Stick { id: t.id, origin: t.position, pos: t.position, sprinting: false });
             }
         } else {
             input.attack = true;
@@ -106,18 +111,13 @@ pub fn update() {
                     stick.origin = stick.pos - offset / len * r;
                 }
                 let v = (stick.pos - stick.origin) / r;
-                if v.length() > DEAD_ZONE {
-                    // Snap to 8 directions, like the keyboard, so swings aim cleanly.
-                    let step = std::f32::consts::FRAC_PI_4;
-                    let angle = (v.y.atan2(v.x) / step).round() * step;
-                    input.dir = vec2(angle.cos(), angle.sin());
-                    if input.dir.x.abs() < 1e-3 {
-                        input.dir.x = 0.;
-                    }
-                    if input.dir.y.abs() < 1e-3 {
-                        input.dir.y = 0.;
-                    }
-                    input.sprint = v.length() >= SPRINT_AT;
+                let len = v.length();
+                if len > DEAD_ZONE {
+                    input.dir = v / len;
+                    stick.sprinting = if stick.sprinting { len >= SPRINT_UNTIL } else { len >= SPRINT_AT };
+                    input.sprint = stick.sprinting;
+                } else {
+                    stick.sprinting = false;
                 }
             }
             _ => s.stick = None,
