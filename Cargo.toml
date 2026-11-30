@@ -19,9 +19,14 @@ package_name = "com.dixieit.bibisurvivor"
 label = "Bibi Survivor"
 fullscreen = true
 build_targets = ["aarch64-linux-android"]
+# Default target SDK (29) makes Play Protect block the install as "built for an
+# older version of Android".
+target_sdk_version = 34
 # Launcher icon (generated from the player sprite)
 res = "android_res"
 icon = "@mipmap/ic_launcher"
 
 [package.metadata.android.activity_attributes]
 "android:resizeableActivity" = "true"
+# Required for activities with an intent filter when targeting SDK 31+
+"android:exported" = "true"
