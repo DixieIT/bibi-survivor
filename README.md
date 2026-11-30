@@ -12,6 +12,18 @@ cargo run --release
 Pick a map from the menu. Controls: **WASD/arrows** move, **Shift** sprint, **J/Space** attack
 (in the held direction, chaining a 3-hit combo), **F5** restart, **Esc** back to the menu.
 
+On a phone, touch controls replace the keyboard: drag on the **left half** to move (push the stick
+all the way out to sprint), tap the **right half** to attack, **☰** (top right) goes back to the menu.
+
+### Android
+
+`.github/workflows/android.yml` builds an APK on every push (Actions tab → artifact
+**BibiSurvivor-Android**). Locally, with the `notfl3/cargo-apk` Docker image:
+
+```
+docker run --rm -v $(pwd):/root/src -w /root/src notfl3/cargo-apk cargo quad-apk build --release
+```
+
 ## Features
 
 - Two maps: a hand-painted village and "Tiny Town", built from tiles

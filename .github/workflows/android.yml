@@ -1,0 +1,30 @@
+name: Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    # macroquad's image with the Android SDK/NDK and cargo-quad-apk preinstalled
+    container: notfl3/cargo-apk
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build APK
+        run: |
+          export HOME=/root
+          # The image's Rust is older than edition 2024 needs
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+          cargo quad-apk build --release
+          ls -la target/android-artifacts/release/apk/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BibiSurvivor-Android
+          path: target/android-artifacts/release/apk/*.apk
+          if-no-files-found: error

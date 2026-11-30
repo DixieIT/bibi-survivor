@@ -59,13 +59,15 @@ struct Input {
 impl Input {
     fn read() -> Self {
         let down = |keys: &[KeyCode]| keys.iter().any(|k| is_key_down(*k)) as i32 as f32;
+        let keys = vec2(
+            down(&[KeyCode::D, KeyCode::Right]) - down(&[KeyCode::A, KeyCode::Left]),
+            down(&[KeyCode::S, KeyCode::Down]) - down(&[KeyCode::W, KeyCode::Up]),
+        );
+        let touch = crate::touch::input();
         Input {
-            dir: vec2(
-                down(&[KeyCode::D, KeyCode::Right]) - down(&[KeyCode::A, KeyCode::Left]),
-                down(&[KeyCode::S, KeyCode::Down]) - down(&[KeyCode::W, KeyCode::Up]),
-            ),
-            sprint: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
-            attack: [KeyCode::J, KeyCode::Space].iter().any(|k| is_key_pressed(*k)),
+            dir: if keys != Vec2::ZERO { keys } else { touch.dir },
+            sprint: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) || touch.sprint,
+            attack: [KeyCode::J, KeyCode::Space].iter().any(|k| is_key_pressed(*k)) || touch.attack,
         }
     }
 }

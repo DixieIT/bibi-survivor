@@ -4,6 +4,7 @@ mod assets;
 mod enemies;
 mod level;
 mod player;
+mod touch;
 
 use assets::{Assets, MapAssets, MapInfo};
 use enemies::Horde;
@@ -59,7 +60,12 @@ fn draw_menu(maps: &[MapInfo], selected: usize, preview: &MapAssets) {
         let (marker, color) = if i == selected { ("> ", Color::from_rgba(255, 214, 90, 255)) } else { ("  ", WHITE) };
         draw_text(&format!("{marker}{}", map.title), 60., 250. + i as f32 * 50., 40., color);
     }
-    draw_text("W/S or arrows choose   Enter/Space play   Esc quit", 60., sh - 50., 22., GRAY);
+    let hint = if touch::in_use() {
+        "Tap a map to play"
+    } else {
+        "W/S or arrows choose   Enter/Space play   Esc quit"
+    };
+    draw_text(hint, 60., sh - 50., 22., GRAY);
 }
 
 #[macroquad::main(window_conf)]
@@ -86,6 +92,8 @@ async fn main() {
     let mut popup_time: f32 = 0.;
     // Shields handed out so far, one every SHIELD_EVERY kills.
     let mut shields_given = 0;
+    // Seconds since the player died (a tap restarts only after a short pause).
+    let mut dead_for: f32 = 0.;
 
     let target = render_target(VIEW_W as u32, VIEW_H as u32);
     target.texture.set_filter(FilterMode::Nearest);
@@ -94,6 +102,8 @@ async fn main() {
     let mut cam_pos = player.pos;
 
     loop {
+        touch::update();
+        let tap = touch::input();
         if in_menu {
             if is_key_pressed(KeyCode::Escape) {
                 break;
@@ -104,7 +114,21 @@ async fn main() {
                 selected = (selected + step) % maps.len();
                 map = assets::load_map(&maps[selected].id);
             }
-            let start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
+            let mut start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
+            // Touch: tapping a map title starts it; tapping anywhere else starts the highlighted one.
+            if let Some(at) = tap.tap {
+                let row = maps.iter().enumerate().position(|(i, _)| {
+                    let y = 250. + i as f32 * 50.;
+                    at.x < screen_width() * 0.45 && at.y > y - 40. && at.y < y + 10.
+                });
+                if let Some(i) = row {
+                    if i != selected {
+                        selected = i;
+                        map = assets::load_map(&maps[selected].id);
+                    }
+                }
+                start = true;
+            }
             draw_menu(&maps, selected, &map);
             if start {
                 level = Level::new(&map);
@@ -112,17 +136,26 @@ async fn main() {
                 horde = Horde::new();
                 particles.clear();
                 cam_pos = player.pos;
+                shields_given = 0;
+                dead_for = 0.;
                 in_menu = false;
             }
             next_frame().await;
             continue;
         }
-        if is_key_pressed(KeyCode::Escape) {
+        if is_key_pressed(KeyCode::Escape) || tap.menu {
             in_menu = true;
             next_frame().await;
             continue;
         }
-        if is_key_pressed(KeyCode::F5) {
+        let dt = get_frame_time().min(1. / 30.);
+        if player.alive() {
+            dead_for = 0.;
+        } else {
+            dead_for += dt;
+        }
+        if is_key_pressed(KeyCode::F5) || (dead_for > 1. && tap.tap.is_some()) {
+            dead_for = 0.;
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
             level = Level::new(&map);
@@ -132,7 +165,6 @@ async fn main() {
             shields_given = 0;
         }
 
-        let dt = get_frame_time().min(1. / 30.);
         if hitstop > 0. {
             hitstop -= dt;
         } else {
@@ -240,7 +272,10 @@ async fn main() {
 
         set_default_camera();
         clear_background(BLACK);
-        let scale = (screen_width() / VIEW_W).min(screen_height() / VIEW_H).floor().max(1.);
+        // Whole-number scaling keeps pixels crisp; on small screens (a phone's cover
+        // screen) fill the space instead, even if pixels end up slightly uneven.
+        let fit = (screen_width() / VIEW_W).min(screen_height() / VIEW_H);
+        let scale = if fit >= 2. { fit.floor() } else { fit };
         let dest = vec2(VIEW_W, VIEW_H) * scale;
         draw_texture_ex(
             &target.texture,
@@ -250,13 +285,12 @@ async fn main() {
             // Render targets come out upside down with a y-down camera.
             DrawTextureParams { dest_size: Some(dest), flip_y: true, ..Default::default() },
         );
-        draw_text(
-            "WASD/arrows move   Shift sprint   J/Space attack   F5 restart   Esc menu",
-            16.,
-            28.,
-            22.,
-            WHITE,
-        );
+        let help = if touch::in_use() {
+            "Left: move (push far to sprint)   Right: attack"
+        } else {
+            "WASD/arrows move   Shift sprint   J/Space attack   F5 restart   Esc menu"
+        };
+        draw_text(help, 16., 28., 22., WHITE);
         let next = SLASH_LEVELS.get(player.slash_level as usize - 1);
         let slash = match next {
             Some(n) => format!("Slash LV {}  (next at {} kills)", player.slash_level, n),
@@ -303,8 +337,10 @@ async fn main() {
             };
             center("GAME OVER", screen_height() / 2. - 20., 72.);
             center(&format!("Skeletons defeated: {}", horde.defeated), screen_height() / 2. + 30., 30.);
-            center("Press F5 to play again", screen_height() / 2. + 70., 26.);
+            let again = if touch::in_use() { "Tap to play again" } else { "Press F5 to play again" };
+            center(again, screen_height() / 2. + 70., 26.);
         }
+        touch::draw();
 
         next_frame().await;
     }
