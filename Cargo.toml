@@ -19,6 +19,9 @@ package_name = "com.dixieit.bibisurvivor"
 label = "Bibi Survivor"
 fullscreen = true
 build_targets = ["aarch64-linux-android"]
+# Launcher icon (generated from the player sprite)
+res = "android_res"
+icon = "@mipmap/ic_launcher"
 
 [package.metadata.android.activity_attributes]
 "android:resizeableActivity" = "true"
