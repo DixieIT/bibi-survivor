@@ -65,7 +65,7 @@ fn draw_menu(maps: &[MapInfo], selected: usize, preview: &MapAssets) {
     } else {
         "W/S or arrows choose   Enter/Space play   Esc quit"
     };
-    draw_text(hint, 60., sh - 50., 22., GRAY);
+    draw_text(hint, 60., sh - 50. - touch::safe_margin(), 22., GRAY);
 }
 
 #[macroquad::main(window_conf)]
@@ -285,23 +285,41 @@ async fn main() {
             // Render targets come out upside down with a y-down camera.
             DrawTextureParams { dest_size: Some(dest), flip_y: true, ..Default::default() },
         );
-        let help = if touch::in_use() {
-            "Left: move (push far to sprint)   Right: attack"
+        // HUD. With touch controls (a phone, maybe its small cover screen) it is compact,
+        // kept inside a safe margin away from rounded corners and camera cut-outs, and
+        // sized relative to the screen.
+        let compact = touch::in_use();
+        let (x0, y0, u) = if compact {
+            let m = touch::safe_margin();
+            (m, m, (screen_width().min(screen_height()) / 900.).clamp(0.7, 1.4))
         } else {
-            "WASD/arrows move   Shift sprint   J/Space attack   F5 restart   Esc menu"
+            (16., 0., 1.)
         };
-        draw_text(help, 16., 28., 22., WHITE);
+        let text = |t: &str, x: f32, y: f32, size: f32| draw_text(t, x0 + x * u, y0 + y * u, size * u, WHITE);
+        let rect = |x: f32, y: f32, w: f32, h: f32, c: Color| draw_rectangle(x0 + x * u, y0 + y * u, w * u, h * u, c);
         let next = SLASH_LEVELS.get(player.slash_level as usize - 1);
-        let slash = match next {
-            Some(n) => format!("Slash LV {}  (next at {} kills)", player.slash_level, n),
-            None => format!("Slash LV {} (max)", MAX_SLASH_LEVEL),
+        // In compact mode everything shifts up by the missing help line.
+        let top = if compact {
+            let slash = match next {
+                Some(n) => format!("Kills {}   Slash LV {} (next {})", horde.defeated, player.slash_level, n),
+                None => format!("Kills {}   Slash LV {} (max)", horde.defeated, MAX_SLASH_LEVEL),
+            };
+            text(&slash, 0., 18., 22.);
+            30.
+        } else {
+            text("WASD/arrows move   Shift sprint   J/Space attack   F5 restart   Esc menu", 0., 28., 22.);
+            let slash = match next {
+                Some(n) => format!("Slash LV {}  (next at {} kills)", player.slash_level, n),
+                None => format!("Slash LV {} (max)", MAX_SLASH_LEVEL),
+            };
+            text(&format!("Skeletons defeated: {}    {}", horde.defeated, slash), 0., 54., 22.);
+            66.
         };
-        draw_text(&format!("Skeletons defeated: {}    {}", horde.defeated, slash), 16., 54., 22., WHITE);
 
-        let (bar_x, bar_y, bar_w) = (16., 66., 200.);
-        draw_rectangle(bar_x - 2., bar_y - 2., bar_w + 4., 18., Color::from_rgba(20, 14, 18, 230));
-        draw_rectangle(bar_x, bar_y, bar_w * player.hp.max(0) as f32 / MAX_HP as f32, 14., Color::from_rgba(214, 64, 58, 255));
-        draw_text(&format!("HP {}/{}", player.hp.max(0), MAX_HP), bar_x + bar_w + 12., bar_y + 13., 22., WHITE);
+        let (bar_y, bar_w) = (top, 200.);
+        rect(-2., bar_y - 2., bar_w + 4., 18., Color::from_rgba(20, 14, 18, 230));
+        rect(0., bar_y, bar_w * player.hp.max(0) as f32 / MAX_HP as f32, 14., Color::from_rgba(214, 64, 58, 255));
+        text(&format!("HP {}/{}", player.hp.max(0), MAX_HP), bar_w + 12., bar_y + 13., 22.);
         // Stamina bar: flashes red when an attack was refused for lack of it.
         let stamina_y = bar_y + 22.;
         let stamina_color = if player.out_of_stamina > 0. && (player.out_of_stamina * 12.) as i32 % 2 == 0 {
@@ -309,21 +327,21 @@ async fn main() {
         } else {
             Color::from_rgba(232, 196, 72, 255)
         };
-        draw_rectangle(bar_x - 2., stamina_y - 2., bar_w + 4., 12., Color::from_rgba(20, 14, 18, 230));
-        draw_rectangle(bar_x, stamina_y, bar_w * player.stamina / MAX_STAMINA, 8., stamina_color);
-        draw_text("STAMINA", bar_x + bar_w + 12., stamina_y + 9., 20., WHITE);
+        rect(-2., stamina_y - 2., bar_w + 4., 12., Color::from_rgba(20, 14, 18, 230));
+        rect(0., stamina_y, bar_w * player.stamina / MAX_STAMINA, 8., stamina_color);
+        text("STAMINA", bar_w + 12., stamina_y + 9., 20.);
         // Shield charges, or how far the next shield is.
         let shield_y = stamina_y + 16.;
         for i in 0..SHIELD_HITS {
-            let full = i < player.shield;
-            let x = bar_x + i as f32 * 22.;
-            draw_rectangle(x - 2., shield_y - 2., 20., 14., Color::from_rgba(20, 14, 18, 230));
-            if full {
-                draw_rectangle(x, shield_y, 16., 10., Color::from_rgba(120, 190, 255, 255));
+            let x = i as f32 * 22.;
+            rect(x - 2., shield_y - 2., 20., 14., Color::from_rgba(20, 14, 18, 230));
+            if i < player.shield {
+                rect(x, shield_y, 16., 10., Color::from_rgba(120, 190, 255, 255));
             }
         }
         let next_shield = (horde.defeated / SHIELD_EVERY + 1) * SHIELD_EVERY;
-        draw_text(&format!("SHIELD  (next at {} kills)", next_shield), bar_x + SHIELD_HITS as f32 * 22. + 8., shield_y + 10., 20., WHITE);
+        let shield_text = if compact { format!("SHIELD (next {})", next_shield) } else { format!("SHIELD  (next at {} kills)", next_shield) };
+        text(&shield_text, SHIELD_HITS as f32 * 22. + 8., shield_y + 10., 20.);
 
         if hurt_flash > 0. {
             let c = flash_color;
@@ -331,7 +349,9 @@ async fn main() {
         }
         if !player.alive() {
             draw_rectangle(0., 0., screen_width(), screen_height(), Color::new(0., 0., 0., 0.55));
+            let k = (screen_width() / 1000.).clamp(0.6, 1.);
             let center = |text: &str, y: f32, size: f32| {
+                let size = size * k;
                 let w = measure_text(text, None, size as u16, 1.).width;
                 draw_text(text, (screen_width() - w) / 2., y, size, WHITE);
             };

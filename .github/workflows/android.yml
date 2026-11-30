@@ -14,12 +14,12 @@ jobs:
 
       - name: Build APK
         run: |
-          export HOME=/root
-          # The image's Rust is older than edition 2024 needs
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add aarch64-linux-android
-          cargo quad-apk build --release
+          # The image pins an older Rust than edition 2024 needs: use stable for the build
+          env | grep -i rust || true
+          unset RUSTUP_TOOLCHAIN
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          cargo +stable --version
+          cargo +stable quad-apk build --release
           ls -la target/android-artifacts/release/apk/
 
       - name: Upload APK

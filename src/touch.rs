@@ -53,10 +53,20 @@ fn radius() -> f32 {
     screen_width().min(screen_height()) * STICK_RADIUS
 }
 
+/// Distance kept from the screen edges so nothing lands under rounded corners
+/// or camera cut-outs (the Flip7 cover screen has both). Zero without touch.
+pub fn safe_margin() -> f32 {
+    if !in_use() {
+        return 0.;
+    }
+    screen_width().min(screen_height()) * 0.06
+}
+
 /// Where the menu button sits (screen coordinates): center and radius.
 pub fn menu_button() -> (Vec2, f32) {
-    let r = radius() * 0.32;
-    (vec2(screen_width() - r * 1.6, r * 1.6), r)
+    let r = radius() * 0.34;
+    let m = screen_width().min(screen_height()) * 0.06;
+    (vec2(screen_width() - m - r * 1.2, m + r * 1.2), r)
 }
 
 /// Reads this frame's touches. Call once per frame, before `input()`.
@@ -137,13 +147,15 @@ pub fn draw() {
             draw_circle(knob.x, knob.y, r * 0.42, solid);
         }
         None => {
-            let at = vec2(r * 1.5, screen_height() - r * 1.5);
+            let m = screen_width().min(screen_height()) * 0.06;
+            let at = vec2(m + r * 1.1, screen_height() - m - r * 1.1);
             draw_circle_lines(at.x, at.y, r, 2., faint);
             draw_circle(at.x, at.y, r * 0.42, faint);
         }
     }
     // Attack hint on the right.
-    let at = vec2(screen_width() - r * 1.4, screen_height() - r * 1.4);
+    let m = screen_width().min(screen_height()) * 0.06;
+    let at = vec2(screen_width() - m - r * 0.9, screen_height() - m - r * 0.9);
     draw_circle(at.x, at.y, r * 0.8, faint);
     draw_circle_lines(at.x, at.y, r * 0.8, 2., solid);
     let size = (r * 0.5) as u16;
