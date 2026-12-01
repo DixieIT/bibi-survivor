@@ -177,7 +177,8 @@ async fn main() {
             next_frame().await;
             continue;
         }
-        if is_key_pressed(KeyCode::Escape) || tap.menu {
+        // Esc, or Android's back button/gesture, goes back to the menu.
+        if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Back) {
             in_menu = true;
             next_frame().await;
             continue;

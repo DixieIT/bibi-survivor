@@ -15,7 +15,7 @@ Pick a map from the menu. Controls: **WASD/arrows** move, **Shift** sprint, **J/
 
 On a phone, touch controls replace the keyboard: drag on the **left half** to move (push the stick
 near the rim to sprint), tap the **right half** to attack, use the **DASH** and **VORTEX** buttons once
-unlocked, tap a card to pick a power-up, **☰** (top right) goes back to the menu.
+unlocked, tap a card to pick a power-up, and the **back** gesture goes back to the menu.
 
 ### Android
 

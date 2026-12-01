@@ -4,7 +4,7 @@
 //! lands and follows it past the rim.
 //! Pushing it near the rim sprints (with hysteresis). Right half: tap to attack, or
 //! tap the DASH / VORTEX buttons once those power-ups are unlocked.
-//! A small button in the top-right corner goes back to the menu.
+//! Android's back gesture (handled in main.rs) goes back to the menu.
 
 use macroquad::prelude::*;
 use std::sync::Mutex;
@@ -30,8 +30,6 @@ pub struct TouchInput {
     pub dash: bool,
     /// A new touch on the vortex button this frame.
     pub vortex: bool,
-    /// A new touch on the menu button this frame.
-    pub menu: bool,
     /// Any new touch this frame, with its position.
     pub tap: Option<Vec2>,
 }
@@ -60,7 +58,6 @@ static STATE: Mutex<State> = Mutex::new(State { stick: None, input: TouchInput {
     attack: false,
     dash: false,
     vortex: false,
-    menu: false,
     tap: None,
 }, used: false, dash: None, vortex: None });
 
@@ -75,16 +72,6 @@ pub fn safe_inset() -> f32 {
         return 0.;
     }
     screen_width().min(screen_height()) * 0.05
-}
-
-/// Where the menu button sits (screen coordinates): center and radius. Top left,
-/// just under the health frame (the top right holds the power-up slots).
-pub fn menu_button() -> (Vec2, f32) {
-    let r = radius() * 0.34;
-    let m = screen_width().min(screen_height()) * 0.05;
-    // One HUD pixel, as the HUD is scaled across the screen width (see main.rs).
-    let u = (screen_width() - 2. * m) / 640.;
-    (vec2(m + 6. * u + r, m + 58. * u + r), r)
 }
 
 /// Attack, dash and vortex buttons (screen coordinates): center and radius each.
@@ -115,16 +102,13 @@ pub fn update() {
     if !all.is_empty() {
         s.used = true;
     }
-    let (menu_at, menu_r) = menu_button();
     let [_, (dash_at, dash_r), (vortex_at, vortex_r)] = buttons();
     for t in &all {
         if t.phase != TouchPhase::Started {
             continue;
         }
         input.tap = Some(t.position);
-        if t.position.distance(menu_at) < menu_r * 1.4 {
-            input.menu = true;
-        } else if t.position.x < screen_width() / 2. {
+        if t.position.x < screen_width() / 2. {
             if s.stick.is_none() {
                 s.stick = Some(Stick { id: t.id, origin: t.position, pos: t.position, sprinting: false });
             }
@@ -218,13 +202,6 @@ pub fn draw() {
             draw_circle_lines(at.x, at.y, br, 2., Color::new(1., 0.84, 0.35, 0.7));
         }
         label(name, at, br * 0.62, if ready { Color::new(1., 0.9, 0.6, 0.85) } else { solid });
-    }
-    // Menu button.
-    let (m, mr) = menu_button();
-    draw_circle(m.x, m.y, mr, faint);
-    for i in -1..=1 {
-        let y = m.y + i as f32 * mr * 0.35;
-        draw_line(m.x - mr * 0.45, y, m.x + mr * 0.45, y, 2., solid);
     }
 }
 
