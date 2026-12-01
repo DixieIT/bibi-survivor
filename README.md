@@ -18,11 +18,12 @@ all the way out to sprint), tap the **right half** to attack, **☰** (top right
 ### Android
 
 `.github/workflows/android.yml` builds an APK on every push (Actions tab → artifact
-**BibiSurvivor-Android**). Locally, with the `notfl3/cargo-apk` Docker image:
+**BibiSurvivor-Android**) with [cargo-quad-apk](https://github.com/not-fl3/cargo-quad-apk),
+patched so the activity survives the phone being folded/unfolded, then launches it on an
+emulator sized like the Galaxy Z Flip7 cover screen as a smoke test. APKs are signed with the
+debug key in `android/debug.keystore`, so a new build installs over the previous one.
 
-```
-docker run --rm -v $(pwd):/root/src -w /root/src notfl3/cargo-apk cargo quad-apk build --release
-```
+The crate name must stay `bibisurvivor`: cargo-quad-apk loads `lib<last part of package_name>.so`.
 
 ## Features
 
