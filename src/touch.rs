@@ -50,6 +50,9 @@ struct State {
     /// Unlocked abilities and their recharge (0 = ready, 1 = just used).
     dash: Option<f32>,
     vortex: Option<f32>,
+    /// Fingers already seen. A quick tap can start and end within one slow frame,
+    /// so it first shows up already Ended: that still counts as a tap.
+    seen: Vec<u64>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State { stick: None, input: TouchInput {
@@ -59,7 +62,7 @@ static STATE: Mutex<State> = Mutex::new(State { stick: None, input: TouchInput {
     dash: false,
     vortex: false,
     tap: None,
-}, used: false, dash: None, vortex: None });
+}, used: false, dash: None, vortex: None, seen: Vec::new() });
 
 fn radius() -> f32 {
     screen_width().min(screen_height()) * STICK_RADIUS
@@ -104,12 +107,14 @@ pub fn update() {
     }
     let [_, (dash_at, dash_r), (vortex_at, vortex_r)] = buttons();
     for t in &all {
-        if t.phase != TouchPhase::Started {
+        let fresh = t.phase == TouchPhase::Started || (t.phase == TouchPhase::Ended && !s.seen.contains(&t.id));
+        if !fresh {
             continue;
         }
         input.tap = Some(t.position);
         if t.position.x < screen_width() / 2. {
-            if s.stick.is_none() {
+            // A tap that already ended can't steer the stick.
+            if s.stick.is_none() && t.phase == TouchPhase::Started {
                 s.stick = Some(Stick { id: t.id, origin: t.position, pos: t.position, sprinting: false });
             }
         } else if s.dash.is_some() && t.position.distance(dash_at) < dash_r * 1.25 {
@@ -120,6 +125,11 @@ pub fn update() {
             input.attack = true;
         }
     }
+    s.seen = all
+        .iter()
+        .filter(|t| !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled))
+        .map(|t| t.id)
+        .collect();
     // Follow the joystick finger; drop the stick when it lifts.
     if let Some(stick) = s.stick.as_mut() {
         match all.iter().find(|t| t.id == stick.id) {
