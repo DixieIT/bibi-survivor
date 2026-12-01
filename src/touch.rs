@@ -68,11 +68,23 @@ fn radius() -> f32 {
     screen_width().min(screen_height()) * STICK_RADIUS
 }
 
-/// Where the menu button sits (screen coordinates): center and radius.
+/// Gap kept between the HUD and the screen edges on phones, so nothing lands under
+/// rounded corners or camera cut-outs (the Flip7 cover screen has both). Zero on desktop.
+pub fn safe_inset() -> f32 {
+    if !in_use() {
+        return 0.;
+    }
+    screen_width().min(screen_height()) * 0.05
+}
+
+/// Where the menu button sits (screen coordinates): center and radius. Top left,
+/// just under the health frame (the top right holds the power-up slots).
 pub fn menu_button() -> (Vec2, f32) {
     let r = radius() * 0.34;
-    let m = screen_width().min(screen_height()) * 0.06;
-    (vec2(screen_width() - m - r * 1.2, m + r * 1.2), r)
+    let m = screen_width().min(screen_height()) * 0.05;
+    // One HUD pixel, as the HUD is scaled across the screen width (see main.rs).
+    let u = (screen_width() - 2. * m) / 640.;
+    (vec2(m + 6. * u + r, m + 58. * u + r), r)
 }
 
 /// Attack, dash and vortex buttons (screen coordinates): center and radius each.
@@ -110,7 +122,7 @@ pub fn update() {
             continue;
         }
         input.tap = Some(t.position);
-        if t.position.distance(menu_at) < menu_r * 1.8 {
+        if t.position.distance(menu_at) < menu_r * 1.4 {
             input.menu = true;
         } else if t.position.x < screen_width() / 2. {
             if s.stick.is_none() {

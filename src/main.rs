@@ -19,9 +19,18 @@ use macroquad::rand::gen_range;
 use player::{Player, VORTEX_COOLDOWN};
 use upgrades::Offer;
 
-/// Internal resolution; scaled up by whole multiples to the window.
+/// Internal resolution; scaled up by whole multiples to the window. The width is
+/// fixed; on screens taller than 16:9 (a phone's near-square cover screen) the view
+/// grows taller, up to VIEW_H_MAX, so the picture fills the screen.
 const VIEW_W: f32 = 640.;
 const VIEW_H: f32 = 360.;
+/// Maps are about 768 px tall: stay below that so the camera never shows past the edge.
+const VIEW_H_MAX: f32 = 720.;
+
+/// View height for the current screen shape.
+fn view_height() -> f32 {
+    (VIEW_W * screen_height() / screen_width()).floor().clamp(VIEW_H, VIEW_H_MAX)
+}
 /// Breather between picking a power-up and the next wave.
 const WAVE_PAUSE: f32 = 4.;
 /// Taps are ignored this long after the cards appear, so a thumb still
@@ -82,7 +91,8 @@ async fn main() {
     // `--wave <n>` starts every run from that wave (for testing later waves).
     let first_wave = args.iter().position(|a| a == "--wave").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(1).max(1);
     let mut level = Level::new(&map);
-    let mut atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
+    let mut view_h = view_height();
+    let mut atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
     let mut player = Player::new(level.spawn);
     let mut horde = Horde::new(first_wave);
     let mut particles: Vec<Particle> = Vec::new();
@@ -101,22 +111,35 @@ async fn main() {
     let menu_art = hud::MenuArt::new(assets.menu.clone());
     let alpha_fix = hud::AlphaFix::new();
 
-    let target = render_target(VIEW_W as u32, VIEW_H as u32);
-    target.texture.set_filter(FilterMode::Nearest);
-    let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., VIEW_W, VIEW_H));
-    camera.render_target = Some(target.clone());
+    let new_view = |h: f32| {
+        let target = render_target(VIEW_W as u32, h as u32);
+        target.texture.set_filter(FilterMode::Nearest);
+        let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., VIEW_W, h));
+        camera.render_target = Some(target.clone());
+        (target, camera)
+    };
+    let (mut target, mut camera) = new_view(view_h);
     let mut cam_pos = player.pos;
 
     loop {
         touch::update();
         let tap = touch::input();
+        // The screen changed shape (window resized, phone folded): resize the view.
+        if view_height() != view_h {
+            view_h = view_height();
+            (target, camera) = new_view(view_h);
+            atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
+        }
         // Where the game view sits on screen: whole multiples on big screens, filling
-        // the width on small ones (a phone's cover screen).
-        let fit = (screen_width() / VIEW_W).min(screen_height() / VIEW_H);
+        // the screen on small ones (a phone's cover screen).
+        let fit = (screen_width() / VIEW_W).min(screen_height() / view_h);
         let scale = if fit >= 2. { fit.floor() } else { fit };
-        let dest = vec2(VIEW_W, VIEW_H) * scale;
+        let dest = vec2(VIEW_W, view_h) * scale;
         let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
         let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), VIEW_W);
+        // The HUD keeps clear of rounded corners and camera cut-outs on phones.
+        let inset = touch::safe_inset();
+        let hud_ui = Ui::new(Rect::new(view_x + inset, view_y + inset, dest.x - 2. * inset, dest.y - 2. * inset), VIEW_W);
         if in_menu {
             if is_key_pressed(KeyCode::Escape) {
                 break;
@@ -142,7 +165,7 @@ async fn main() {
             alpha_fix.apply();
             if start {
                 level = Level::new(&map);
-                atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
+                atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
                 player = Player::new(level.spawn);
                 horde = Horde::new(first_wave);
                 phase = Phase::Fighting;
@@ -166,7 +189,7 @@ async fn main() {
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
             level = Level::new(&map);
-            atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
+            atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
             player = Player::new(level.spawn);
             horde = Horde::new(first_wave);
             phase = Phase::Fighting;
@@ -261,7 +284,7 @@ async fn main() {
         popup_time -= dt;
 
         // Camera: follow with a little look-ahead, stay inside the map.
-        let half = vec2(VIEW_W, VIEW_H) / 2.;
+        let half = vec2(VIEW_W, view_h) / 2.;
         let size = level.size();
         let look = player.pos - vec2(-player.facing * 24., 10.);
         cam_pos = cam_pos.lerp(look, 1. - (-5. * dt).exp());
@@ -302,7 +325,7 @@ async fn main() {
         }
         horde.draw_arrows(&assets);
         // Night, fog and firelight; she carries a faint light of her own.
-        let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, VIEW_H);
+        let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, view_h);
         atmosphere.update(dt, view);
         let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).collect();
         atmosphere.draw(view, &glows);
@@ -333,7 +356,7 @@ async fn main() {
             next_wave: if let Phase::Pause(t) = phase { Some(t) } else { None },
             time: get_time() as f32,
         };
-        hud::draw_hud(&ui, &status);
+        hud::draw_hud(&hud_ui, &status);
         if let Phase::Choosing(offers) = &phase {
             hud::draw_choice(&ui, horde.wave, offers, &player, get_time() as f32);
         }

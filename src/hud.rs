@@ -403,6 +403,11 @@ const CARD_H: f32 = 150.;
 const CARD_GAP: f32 = 10.;
 const CARD_Y: f32 = 96.;
 
+/// How far the end-of-wave screen moves down to stay centred on views taller than 360.
+fn choice_dy(ui: &Ui) -> f32 {
+    ((ui.h - 360.) / 2.).max(0.).round()
+}
+
 /// Left edge of the end-of-wave card `i` of `n`, in UI pixels.
 fn card_x(ui: &Ui, i: usize, n: usize) -> f32 {
     let total = n as f32 * CARD_W + (n as f32 - 1.) * CARD_GAP;
@@ -411,7 +416,7 @@ fn card_x(ui: &Ui, i: usize, n: usize) -> f32 {
 
 /// Which end-of-wave card (of `n`) is under a screen position, if any.
 pub fn card_at(ui: &Ui, n: usize, screen: Vec2) -> Option<usize> {
-    let p = ui.to_ui(screen);
+    let p = ui.to_ui(screen) - vec2(0., choice_dy(ui));
     // A little slack around each card: thumbs are bigger than pixels.
     (0..n).find(|&i| {
         let x = card_x(ui, i, n);
@@ -422,16 +427,17 @@ pub fn card_at(ui: &Ui, n: usize, screen: Vec2) -> Option<usize> {
 /// The end-of-wave pick: three parchment cards in wooden frames, each with its key on a wax seal.
 pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, time: f32) {
     draw_rectangle(0., 0., screen_width(), screen_height(), Color::new(0.02, 0.01, 0.02, 0.72));
+    let dy = choice_dy(ui);
     let title = format!("WAVE {wave} CLEARED");
     let tw = text_width(&title) * 2. + 40.;
-    ui.banner(ui.w / 2., 46., tw, 24.);
-    ui.title_text(&title, (ui.w / 2. - text_width(&title)).round(), 51., 2.);
+    ui.banner(ui.w / 2., dy + 46., tw, 24.);
+    ui.title_text(&title, (ui.w / 2. - text_width(&title)).round(), dy + 51., 2.);
     let prompt = if crate::touch::in_use() { "TAP A BOON TO CHOOSE IT" } else { "CHOOSE A BOON" };
-    ui.text_centered(prompt, ui.w / 2., 80., 1., GOLD);
+    ui.text_centered(prompt, ui.w / 2., dy + 80., 1., GOLD);
     let (cw, ch) = (CARD_W, CARD_H);
     for (i, &offer) in offers.iter().enumerate() {
         let x = card_x(ui, i, offers.len());
-        let y = CARD_Y + ((time * 2. + i as f32).sin() * 1.).round();
+        let y = dy + CARD_Y + ((time * 2. + i as f32).sin() * 1.).round();
         ui.wood_frame(x, y, cw, ch);
         ui.parchment(x + 6., y + 6., cw - 12., ch - 12., i as i32 * 7 + 3);
         // Iron medallion with the icon.
@@ -674,7 +680,16 @@ pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], selected: usize, preview: &Map
     // taller than it (a phone's cover screen) it fits the width instead, so the
     // map frame on it stays visible.
     let size = art.backdrop.size();
-    let cover = if sw / sh < size.x / size.y { sw / size.x } else { (sw / size.x).max(sh / size.y) };
+    let fill = (sw / size.x).max(sh / size.y);
+    let cover = if sw / sh < size.x / size.y {
+        // Fill the bands above and below with the same backdrop, cropped and dimmed.
+        let big = Rect::new((sw - size.x * fill) / 2., (sh - size.y * fill) / 2., size.x * fill, size.y * fill);
+        let params = DrawTextureParams { dest_size: Some(big.size()), ..Default::default() };
+        draw_texture_ex(&art.backdrop, big.x, big.y, Color::new(0.16, 0.15, 0.15, 1.), params);
+        sw / size.x
+    } else {
+        fill
+    };
     let back = Rect::new((sw - size.x * cover) / 2., (sh - size.y * cover) / 2., size.x * cover, size.y * cover);
     draw_texture_ex(&art.backdrop, back.x, back.y, WHITE, DrawTextureParams { dest_size: Some(back.size()), ..Default::default() });
     let on_back = |f: Vec2| vec2(back.x + f.x * back.w, back.y + f.y * back.h);
