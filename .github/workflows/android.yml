@@ -18,12 +18,15 @@ jobs:
         # and smallest width: Android then recreates the activity, which crashes the
         # game. Rebuild the tool (with the image's own toolchain) so it declares them.
         run: |
-          curl -sSfL https://static.crates.io/crates/cargo-quad-apk/cargo-quad-apk-0.1.4.crate | tar xz -C /tmp
-          F=/tmp/cargo-quad-apk-0.1.4/src/ops/build.rs
+          # Same source the image's binary is built from (crates.io 0.1.4 predates NDK r25)
+          mkdir -p /tmp/cargo-quad-apk
+          curl -sSfL https://codeload.github.com/not-fl3/cargo-quad-apk/tar.gz/refs/heads/master | tar xz -C /tmp/cargo-quad-apk --strip-components=1
+          F=/tmp/cargo-quad-apk/src/ops/build.rs
+          grep -n configChanges $F
           sed -i 's/android:configChanges="orientation|keyboardHidden|screenSize"/android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|layoutDirection|colorMode"/' $F
           grep -q smallestScreenSize $F
           rustc --version
-          cargo install --path /tmp/cargo-quad-apk-0.1.4 --locked --force
+          cargo install --path /tmp/cargo-quad-apk --locked --force
 
       - name: Build APK
         run: |
