@@ -6,40 +6,39 @@ on:
 
 jobs:
   apk:
+    # GitHub's Ubuntu runner ships the Android SDK, NDK, Java and zip.
     runs-on: ubuntu-latest
-    # macroquad's image with the Android SDK/NDK and cargo-quad-apk preinstalled
-    container: notfl3/cargo-apk
     steps:
       - uses: actions/checkout@v4
 
-      - name: Patch cargo-quad-apk to handle fold/unfold
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android --target x86_64-linux-android
+          rustup default stable
+
+      - name: Install cargo-quad-apk (patched to handle fold/unfold)
         # The generated manifest only lets the activity handle orientation and screen
         # size changes itself. Folding the phone also changes density, screen layout
         # and smallest width: Android then recreates the activity, which crashes the
-        # game. Rebuild the tool (with the image's own toolchain) so it declares them.
+        # game. Patch the manifest template so the activity handles them.
         run: |
-          # Same source the image's binary is built from (crates.io 0.1.4 predates NDK r25)
           mkdir -p /tmp/cargo-quad-apk
           curl -sSfL https://codeload.github.com/not-fl3/cargo-quad-apk/tar.gz/refs/heads/master | tar xz -C /tmp/cargo-quad-apk --strip-components=1
           F=/tmp/cargo-quad-apk/src/ops/build.rs
-          grep -n configChanges $F
           sed -i 's/android:configChanges="orientation|keyboardHidden|screenSize"/android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|layoutDirection|colorMode"/' $F
           grep -q smallestScreenSize $F
-          unset RUSTUP_TOOLCHAIN
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android --target x86_64-linux-android
-          cargo +stable install --path /tmp/cargo-quad-apk --locked --force
+          cargo install --path /tmp/cargo-quad-apk --locked
 
       - name: Build APK
         run: |
-          # The image pins an older Rust than edition 2024 needs: use stable for the build
-          env | grep -i rust || true
-          unset RUSTUP_TOOLCHAIN
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android --target x86_64-linux-android
-          cargo +stable --version
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export NDK_HOME="$ANDROID_NDK_HOME"
+          echo "SDK=$ANDROID_HOME NDK=$NDK_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
           # Sign every build with the same debug key, so a new APK installs over the old one
           mkdir -p "$HOME/.android"
           cp android/debug.keystore "$HOME/.android/debug.keystore"
-          cargo +stable quad-apk build --release
+          cargo quad-apk build --release
           ls -la target/android-artifacts/release/apk/
 
       - name: Upload APK

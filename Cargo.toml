@@ -24,8 +24,8 @@ build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 # Default target SDK (29) makes Play Protect block the install as "built for an
 # older version of Android".
 target_sdk_version = 34
-# Compile against the platform installed in the notfl3/cargo-apk image
-android_version = 31
+# Compile against a platform installed on GitHub's Ubuntu runner
+android_version = 35
 # Launcher icon (generated from the player sprite)
 res = "android_res"
 icon = "@mipmap/ic_launcher"
