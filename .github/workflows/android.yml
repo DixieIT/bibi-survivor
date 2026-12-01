@@ -28,7 +28,9 @@ jobs:
           sed -i 's/android:configChanges="orientation|keyboardHidden|screenSize"/android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|layoutDirection|colorMode"/' $F
           grep -q smallestScreenSize $F
           # The main() wrapper it injects uses #[no_mangle], which edition 2024 rejects.
-          grep -rl '#\[no_mangle\]' /tmp/cargo-quad-apk/src | xargs sed -i 's/#\[no_mangle\]/#[unsafe(no_mangle)]/g'
+          grep -rn 'no_mangle' /tmp/cargo-quad-apk --include='*' | grep -v '/target/' || true
+          grep -rl '#\[no_mangle\]' /tmp/cargo-quad-apk | xargs -r sed -i 's/#\[no_mangle\]/#[unsafe(no_mangle)]/g'
+          ! grep -rq '#\[no_mangle\]' /tmp/cargo-quad-apk
           cargo install --path /tmp/cargo-quad-apk --locked
 
       - name: Build APK
