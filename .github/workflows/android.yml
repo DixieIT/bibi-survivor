@@ -17,7 +17,7 @@ jobs:
           # The image pins an older Rust than edition 2024 needs: use stable for the build
           env | grep -i rust || true
           unset RUSTUP_TOOLCHAIN
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android --target x86_64-linux-android
           cargo +stable --version
           # Sign every build with the same debug key, so a new APK installs over the old one
           mkdir -p "$HOME/.android"
@@ -31,3 +31,44 @@ jobs:
           name: BibiSurvivor-Android
           path: target/android-artifacts/release/apk/*.apk
           if-no-files-found: error
+
+  # Launch the APK on an emulator and print the app's log, to catch startup crashes.
+  emulator-smoke:
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BibiSurvivor-Android
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r apk/*.apk
+            adb logcat -c
+            adb shell monkey -p com.dixieit.bibisurvivor -c android.intent.category.LAUNCHER 1
+            sleep 20
+            echo "=== pid: $(adb shell pidof com.dixieit.bibisurvivor || echo NOT RUNNING) ==="
+            adb logcat -d | grep -iE "bibi|dixieit|demo.bianca|demo_bianca|rust|panic|FATAL|AndroidRuntime|DEBUG  |libc|linker|native|quad|miniquad|macroquad" | tail -200
+            adb exec-out screencap -p > screen.png || true
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-screenshot
+          path: screen.png
+          if-no-files-found: ignore

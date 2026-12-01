@@ -18,7 +18,7 @@ strip = true
 package_name = "com.dixieit.bibisurvivor"
 label = "Bibi Survivor"
 fullscreen = true
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 # Default target SDK (29) makes Play Protect block the install as "built for an
 # older version of Android".
 target_sdk_version = 34
