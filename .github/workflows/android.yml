@@ -97,6 +97,11 @@ jobs:
             adb shell input tap 222 455 || true
             sleep 3
             adb exec-out screencap -p > restart.png
+            adb shell input tap 222 455 || true
+            sleep 3
+            adb exec-out screencap -p > restart2.png
+            adb shell dumpsys window | grep -iE "mCurrentFocus|mFocusedApp|touch mode|mInTouchMode" | head
+            adb logcat -d | grep -iE "InputDispatcher|ViewRootImpl|SAPP|Back|focus" | grep -iv "launcher\|systemui" | tail -40
             echo "=== pid after play: $(adb shell pidof com.dixieit.bibisurvivor || echo NOT RUNNING) ==="
             # Folding/unfolding the phone changes the screen size: make sure the game survives it
             adb shell wm size reset
@@ -115,7 +120,7 @@ jobs:
             adb logcat -d -b crash | tail -120
             echo "=== app lines ==="
             grep -E "AndroidRuntime|DEBUG   :|F libc|RustStdoutStderr|quad|miniquad|SAPP|linker|dixieit|bibisurvivor" logcat.txt | grep -v nativeloader | tail -80
-            for f in menu game back restart resized; do echo "=== $f.png base64 ==="; base64 -w0 $f.png; echo; echo "=== end $f ==="; done
+            for f in menu game back restart restart2 resized; do echo "=== $f.png base64 ==="; base64 -w0 $f.png; echo; echo "=== end $f ==="; done
 
       - name: Upload screenshot
         if: always()
