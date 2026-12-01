@@ -1,13 +1,9 @@
 [package]
-name = "demo-bianca"
+# Must match the last part of package.metadata.android.package_name: cargo quad-apk
+# loads lib<that>.so and only applies the Android settings to the matching binary.
+name = "bibisurvivor"
 version = "0.1.0"
 edition = "2021"
-
-# The Android build (cargo quad-apk) loads lib<last part of package_name>.so,
-# so the binary must be named like the end of package_name below.
-[[bin]]
-name = "bibisurvivor"
-path = "src/main.rs"
 
 [dependencies]
 macroquad = "0.4"
