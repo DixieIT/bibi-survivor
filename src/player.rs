@@ -32,7 +32,7 @@ const DASH_TIME: f32 = 0.16;
 /// Vortex power-up: a spin that hits everything within this radius.
 const VORTEX_TIME: f32 = 0.4;
 const VORTEX_RADIUS: f32 = 30.;
-const VORTEX_COOLDOWN: f32 = 1.;
+pub const VORTEX_COOLDOWN: f32 = 1.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -66,15 +66,17 @@ struct Input {
 impl Input {
     fn read() -> Self {
         let down = |keys: &[KeyCode]| keys.iter().any(|k| is_key_down(*k)) as i32 as f32;
+        let keys = vec2(
+            down(&[KeyCode::D, KeyCode::Right]) - down(&[KeyCode::A, KeyCode::Left]),
+            down(&[KeyCode::S, KeyCode::Down]) - down(&[KeyCode::W, KeyCode::Up]),
+        );
+        let touch = crate::touch::input();
         Input {
-            dir: vec2(
-                down(&[KeyCode::D, KeyCode::Right]) - down(&[KeyCode::A, KeyCode::Left]),
-                down(&[KeyCode::S, KeyCode::Down]) - down(&[KeyCode::W, KeyCode::Up]),
-            ),
-            sprint: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
-            attack: [KeyCode::J, KeyCode::Space].iter().any(|k| is_key_pressed(*k)),
-            dash: is_key_pressed(KeyCode::E),
-            vortex: is_key_pressed(KeyCode::Q),
+            dir: if keys != Vec2::ZERO { keys } else { touch.dir },
+            sprint: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) || touch.sprint,
+            attack: [KeyCode::J, KeyCode::Space].iter().any(|k| is_key_pressed(*k)) || touch.attack,
+            dash: is_key_pressed(KeyCode::E) || touch.dash,
+            vortex: is_key_pressed(KeyCode::Q) || touch.vortex,
         }
     }
 }
@@ -116,7 +118,7 @@ pub struct Player {
     dashing: f32,
     dash_dir: Vec2,
     pub dash_cooldown: f32,
-    vortex_cooldown: f32,
+    pub vortex_cooldown: f32,
 }
 
 impl Player {
@@ -361,7 +363,9 @@ impl Player {
         }
 
         self.idle_time = 0.;
-        if input.dir.x != 0. {
+        // Only turn around for a clear sideways push, so an analog stick held
+        // mostly up/down doesn't make her flip back and forth.
+        if input.dir.x.abs() > 0.3 {
             self.facing = input.dir.x.signum();
         }
         self.set_state(State::Walk);

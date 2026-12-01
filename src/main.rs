@@ -6,6 +6,7 @@ mod enemies;
 mod hud;
 mod level;
 mod player;
+mod touch;
 mod upgrades;
 
 use assets::Assets;
@@ -15,7 +16,7 @@ use hud::{Status, Ui};
 use level::Level;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
-use player::Player;
+use player::{Player, VORTEX_COOLDOWN};
 use upgrades::Offer;
 
 /// Internal resolution; scaled up by whole multiples to the window.
@@ -23,6 +24,9 @@ const VIEW_W: f32 = 640.;
 const VIEW_H: f32 = 360.;
 /// Breather between picking a power-up and the next wave.
 const WAVE_PAUSE: f32 = 4.;
+/// Taps are ignored this long after the cards appear, so a thumb still
+/// hammering attack when the wave ends doesn't pick a card by accident.
+const CHOICE_TAP_DELAY: f32 = 0.6;
 
 enum Phase {
     Fighting,
@@ -91,6 +95,9 @@ async fn main() {
     let mut popup: Option<(String, Color)> = None;
     let mut popup_time: f32 = 0.;
     let mut phase = Phase::Fighting;
+    // Seconds since the cards appeared / since she died (touch taps wait a moment).
+    let mut choosing_for: f32 = 0.;
+    let mut dead_for: f32 = 0.;
     let menu_art = hud::MenuArt::new(assets.menu.clone());
     let alpha_fix = hud::AlphaFix::new();
 
@@ -101,6 +108,15 @@ async fn main() {
     let mut cam_pos = player.pos;
 
     loop {
+        touch::update();
+        let tap = touch::input();
+        // Where the game view sits on screen: whole multiples on big screens, filling
+        // the width on small ones (a phone's cover screen).
+        let fit = (screen_width() / VIEW_W).min(screen_height() / VIEW_H);
+        let scale = if fit >= 2. { fit.floor() } else { fit };
+        let dest = vec2(VIEW_W, VIEW_H) * scale;
+        let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
+        let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), VIEW_W);
         if in_menu {
             if is_key_pressed(KeyCode::Escape) {
                 break;
@@ -111,7 +127,17 @@ async fn main() {
                 selected = (selected + step) % maps.len();
                 map = assets::load_map(&maps[selected].id);
             }
-            let start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
+            let mut start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
+            // Touch: tapping a map name starts it; tapping anywhere else starts the highlighted one.
+            if let Some(at) = tap.tap {
+                if let Some(i) = hud::menu_row_at(maps.len(), at) {
+                    if i != selected {
+                        selected = i;
+                        map = assets::load_map(&maps[selected].id);
+                    }
+                }
+                start = true;
+            }
             hud::draw_menu(&menu_art, &maps, selected, &map);
             alpha_fix.apply();
             if start {
@@ -122,17 +148,21 @@ async fn main() {
                 phase = Phase::Fighting;
                 particles.clear();
                 cam_pos = player.pos;
+                dead_for = 0.;
                 in_menu = false;
             }
             next_frame().await;
             continue;
         }
-        if is_key_pressed(KeyCode::Escape) {
+        if is_key_pressed(KeyCode::Escape) || tap.menu {
             in_menu = true;
             next_frame().await;
             continue;
         }
-        if is_key_pressed(KeyCode::F5) {
+        let dt = get_frame_time().min(1. / 30.);
+        dead_for = if player.alive() { 0. } else { dead_for + dt };
+        if is_key_pressed(KeyCode::F5) || (dead_for > 1. && tap.tap.is_some()) {
+            dead_for = 0.;
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
             level = Level::new(&map);
@@ -143,10 +173,21 @@ async fn main() {
             particles.clear();
         }
 
-        let dt = get_frame_time().min(1. / 30.);
+        // Touch buttons for the abilities she has unlocked, with their recharge.
+        let up = &player.upgrades;
+        touch::set_abilities(
+            (up.dash > 0).then(|| (player.dash_cooldown / up.dash_cooldown()).clamp(0., 1.)),
+            (up.vortex > 0).then(|| (player.vortex_cooldown / VORTEX_COOLDOWN).clamp(0., 1.)),
+        );
         if let Phase::Choosing(offers) = &phase {
+            choosing_for += dt;
             let keys = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3];
-            let picked = keys.iter().zip(offers).find(|(k, _)| is_key_pressed(**k)).map(|(_, &o)| o);
+            let tapped = tap
+                .tap
+                .filter(|_| choosing_for > CHOICE_TAP_DELAY)
+                .and_then(|at| hud::card_at(&ui, offers.len(), at))
+                .map(|i| offers[i]);
+            let picked = keys.iter().zip(offers).find(|(k, _)| is_key_pressed(**k)).map(|(_, &o)| o).or(tapped);
             if let Some(offer) = picked {
                 player.upgrades.take(offer);
                 if offer == Offer::Shield {
@@ -193,6 +234,7 @@ async fn main() {
                 // No reward if she died before the wave was over.
                 Phase::Fighting if player.alive() && horde.wave_cleared() => {
                     let offers = player.upgrades.offers();
+                    choosing_for = 0.;
                     phase = if offers.is_empty() { Phase::Pause(WAVE_PAUSE) } else { Phase::Choosing(offers) };
                 }
                 Phase::Pause(t) => {
@@ -275,9 +317,6 @@ async fn main() {
 
         set_default_camera();
         clear_background(BLACK);
-        let scale = (screen_width() / VIEW_W).min(screen_height() / VIEW_H).floor().max(1.);
-        let dest = vec2(VIEW_W, VIEW_H) * scale;
-        let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
         draw_texture_ex(
             &target.texture,
             view_x,
@@ -286,7 +325,6 @@ async fn main() {
             // Render targets come out upside down with a y-down camera.
             DrawTextureParams { dest_size: Some(dest), flip_y: true, ..Default::default() },
         );
-        let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), VIEW_W);
         let status = Status {
             player: &player,
             wave: horde.wave,
@@ -306,6 +344,9 @@ async fn main() {
         }
         if !player.alive() {
             hud::draw_game_over(&ui, horde.wave, horde.defeated, get_time() as f32);
+        }
+        if !matches!(phase, Phase::Choosing(_)) {
+            touch::draw();
         }
         alpha_fix.apply();
 

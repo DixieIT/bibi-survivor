@@ -163,8 +163,16 @@ pub struct Ui {
 
 impl Ui {
     pub fn new(view: Rect, w: f32) -> Self {
-        let u = (view.w / w).floor().max(1.);
+        // Whole UI pixels keep the art crisp; on small screens (a phone's cover
+        // screen) fill the width instead, even if pixels end up slightly uneven.
+        let fit = view.w / w;
+        let u = if fit >= 2. { fit.floor() } else { fit };
         Ui { u, origin: view.point(), w, h: view.h / u }
+    }
+
+    /// A screen position in UI pixels.
+    pub fn to_ui(&self, p: Vec2) -> Vec2 {
+        (p - self.origin) / self.u
     }
 
     fn rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
@@ -374,7 +382,7 @@ pub fn draw_hud(ui: &Ui, s: &Status) {
             ui.rect(x + 2., 8., size - 4., h, Color::new(0., 0., 0., 0.65));
         }
         ui.text_centered(roman(level), x + size / 2., 6. + size + 2., 1., GOLD);
-        if let Some(k) = key {
+        if let Some(k) = key.filter(|_| !crate::touch::in_use()) {
             ui.rect(x - 2., 4., 9., 11., OUTLINE);
             ui.rect(x - 1., 5., 7., 9., IRON_DARK);
             ui.text(k, x, 6., 1., PARCHMENT);
@@ -383,8 +391,32 @@ pub fn draw_hud(ui: &Ui, s: &Status) {
     }
 
     // Controls along the bottom, quiet.
-    let help = "WASD MOVE * SHIFT SPRINT * J/SPACE ATTACK * E DASH * Q VORTEX * F5 RESTART * ESC MENU";
-    ui.text_centered(help, ui.w / 2., ui.h - 11., 1., alpha(PARCHMENT_DIM, 0.6));
+    // (The touch buttons are labelled, so phones skip this.)
+    if !crate::touch::in_use() {
+        let help = "WASD MOVE * SHIFT SPRINT * J/SPACE ATTACK * E DASH * Q VORTEX * F5 RESTART * ESC MENU";
+        ui.text_centered(help, ui.w / 2., ui.h - 11., 1., alpha(PARCHMENT_DIM, 0.6));
+    }
+}
+
+const CARD_W: f32 = 132.;
+const CARD_H: f32 = 150.;
+const CARD_GAP: f32 = 10.;
+const CARD_Y: f32 = 96.;
+
+/// Left edge of the end-of-wave card `i` of `n`, in UI pixels.
+fn card_x(ui: &Ui, i: usize, n: usize) -> f32 {
+    let total = n as f32 * CARD_W + (n as f32 - 1.) * CARD_GAP;
+    (ui.w / 2. - total / 2. + i as f32 * (CARD_W + CARD_GAP)).round()
+}
+
+/// Which end-of-wave card (of `n`) is under a screen position, if any.
+pub fn card_at(ui: &Ui, n: usize, screen: Vec2) -> Option<usize> {
+    let p = ui.to_ui(screen);
+    // A little slack around each card: thumbs are bigger than pixels.
+    (0..n).find(|&i| {
+        let x = card_x(ui, i, n);
+        p.x >= x - CARD_GAP / 2. && p.x <= x + CARD_W + CARD_GAP / 2. && p.y >= CARD_Y - 8. && p.y <= CARD_Y + CARD_H + 8.
+    })
 }
 
 /// The end-of-wave pick: three parchment cards in wooden frames, each with its key on a wax seal.
@@ -394,12 +426,12 @@ pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, time: 
     let tw = text_width(&title) * 2. + 40.;
     ui.banner(ui.w / 2., 46., tw, 24.);
     ui.title_text(&title, (ui.w / 2. - text_width(&title)).round(), 51., 2.);
-    ui.text_centered("CHOOSE A BOON", ui.w / 2., 80., 1., GOLD);
-    let (cw, ch, gap) = (132., 150., 10.);
-    let total = offers.len() as f32 * cw + (offers.len() as f32 - 1.) * gap;
+    let prompt = if crate::touch::in_use() { "TAP A BOON TO CHOOSE IT" } else { "CHOOSE A BOON" };
+    ui.text_centered(prompt, ui.w / 2., 80., 1., GOLD);
+    let (cw, ch) = (CARD_W, CARD_H);
     for (i, &offer) in offers.iter().enumerate() {
-        let x = (ui.w / 2. - total / 2. + i as f32 * (cw + gap)).round();
-        let y = 96. + ((time * 2. + i as f32).sin() * 1.).round();
+        let x = card_x(ui, i, offers.len());
+        let y = CARD_Y + ((time * 2. + i as f32).sin() * 1.).round();
         ui.wood_frame(x, y, cw, ch);
         ui.parchment(x + 6., y + 6., cw - 12., ch - 12., i as i32 * 7 + 3);
         // Iron medallion with the icon.
@@ -420,7 +452,12 @@ pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, time: 
         ui.rect(x + 14., y + 67., cw - 28., 1., rgb(150, 124, 84));
         ui.rect(x + 14., y + 68., cw - 28., 1., rgb(226, 208, 164));
         let mut ly = y + 74.;
-        for line in Ui::wrap(&player.upgrades.describe(offer).to_uppercase(), cw - 24.) {
+        let mut text = player.upgrades.describe(offer).to_uppercase();
+        // "E: DASH..." names a key; phones use the on-screen button instead.
+        if crate::touch::in_use() && text.as_bytes().get(1) == Some(&b':') {
+            text = text[2..].trim_start().to_string();
+        }
+        for line in Ui::wrap(&text, cw - 24.) {
             ui.text_ink(&line, x + 12., ly, INK);
             ly += 10.;
         }
@@ -576,7 +613,8 @@ pub fn draw_game_over(ui: &Ui, wave: u32, defeated: u32, time: f32) {
     ui.rect(ui.w / 2. - 90., y + 36., 180., 1., GOLD_DARK);
     ui.text_centered(&format!("REACHED WAVE {wave} * {defeated} SKELETONS SLAIN"), ui.w / 2., y + 44., 1., PARCHMENT);
     let pulse = 0.6 + 0.4 * (time * 4.).sin();
-    ui.text_centered("PRESS F5 TO RISE AGAIN", ui.w / 2., y + 62., 1., alpha(GOLD, pulse));
+    let again = if crate::touch::in_use() { "TAP TO RISE AGAIN" } else { "PRESS F5 TO RISE AGAIN" };
+    ui.text_centered(again, ui.w / 2., y + 62., 1., alpha(GOLD, pulse));
 }
 
 /// Where things sit on menu.png, as fractions of its size: the torches' flames and
@@ -606,16 +644,37 @@ impl MenuArt {
     }
 }
 
+/// The menu's 640 x 360 layout, centred on the screen.
+fn menu_ui() -> Ui {
+    let (sw, sh) = (screen_width(), screen_height());
+    let fit = (sw / 640.).min(sh / 360.);
+    let u = if fit >= 2. { fit.floor() } else { fit };
+    let view = Rect::new(((sw - 640. * u) / 2.).floor(), ((sh - 360. * u) / 2.).floor(), 640. * u, 360. * u);
+    Ui::new(view, 640.)
+}
+
+const MENU_CX: f32 = 150.;
+
+/// Which map name (of `n`) in the menu is under a screen position, if any.
+pub fn menu_row_at(n: usize, screen: Vec2) -> Option<usize> {
+    let p = menu_ui().to_ui(screen);
+    (0..n).find(|&i| {
+        let y = 128. + i as f32 * 26.;
+        (p.x - MENU_CX).abs() < 120. && p.y >= y - 8. && p.y < y + 18.
+    })
+}
+
 pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], selected: usize, preview: &MapAssets) {
     clear_background(BLACK);
     let (sw, sh) = (screen_width(), screen_height());
-    let u = (sw / 640.).min(sh / 360.).floor().max(1.);
-    let view = Rect::new(((sw - 640. * u) / 2.).floor(), ((sh - 360. * u) / 2.).floor(), 640. * u, 360. * u);
-    let ui = Ui::new(view, 640.);
+    let ui = menu_ui();
+    let u = ui.u;
     let time = get_time() as f32;
-    // The backdrop covers the whole window, cropped to keep its shape.
+    // The backdrop covers the whole window, cropped to keep its shape; on screens
+    // taller than it (a phone's cover screen) it fits the width instead, so the
+    // map frame on it stays visible.
     let size = art.backdrop.size();
-    let cover = (sw / size.x).max(sh / size.y);
+    let cover = if sw / sh < size.x / size.y { sw / size.x } else { (sw / size.x).max(sh / size.y) };
     let back = Rect::new((sw - size.x * cover) / 2., (sh - size.y * cover) / 2., size.x * cover, size.y * cover);
     draw_texture_ex(&art.backdrop, back.x, back.y, WHITE, DrawTextureParams { dest_size: Some(back.size()), ..Default::default() });
     let on_back = |f: Vec2| vec2(back.x + f.x * back.w, back.y + f.y * back.h);
@@ -630,7 +689,7 @@ pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], selected: usize, preview: &Map
     }
 
     // Title, a divider with a diamond, the list.
-    let cx = 150.;
+    let cx = MENU_CX;
     let title = "BIBI-SURVIVOR";
     ui.title_text(title, (cx - text_width(title) * 1.5).round(), 60., 3.);
     let (dl, dr, dy) = (cx - 100., cx + 100., 90.);
@@ -664,7 +723,8 @@ pub fn draw_menu(art: &MenuArt, maps: &[MapInfo], selected: usize, preview: &Map
     draw_rectangle(mx - u, my - u, dest.x + 2. * u, dest.y + 2. * u, OUTLINE);
     draw_texture_ex(&preview.map, mx, my, Color::new(0.92, 0.88, 0.8, 1.), DrawTextureParams { dest_size: Some(dest), ..Default::default() });
 
-    ui.text("W/S OR ARROWS CHOOSE * ENTER/SPACE PLAY * ESC QUIT", 22., ui.h - 22., 1., alpha(PARCHMENT_DIM, 0.7));
+    let hint = if crate::touch::in_use() { "TAP A DESTINATION TO PLAY" } else { "W/S OR ARROWS CHOOSE * ENTER/SPACE PLAY * ESC QUIT" };
+    ui.text(hint, 22., ui.h - 22., 1., alpha(PARCHMENT_DIM, 0.7));
 }
 
 /// Translucent drawing lowers the window's alpha, and Windows can then show the desktop
