@@ -79,6 +79,11 @@ jobs:
             sleep 6
             adb shell wm size 948x1048
             sleep 6
+            # Folding also changes density, which the activity doesn't handle itself
+            adb shell wm density 420
+            sleep 6
+            adb shell wm density 360
+            sleep 6
             adb exec-out screencap -p > resized.png
             echo "=== pid: $(adb shell pidof com.dixieit.bibisurvivor || echo NOT RUNNING) ==="
             adb logcat -d > logcat.txt

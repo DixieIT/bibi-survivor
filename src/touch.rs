@@ -133,10 +133,10 @@ pub fn input() -> TouchInput {
 
 /// Draws the joystick and buttons (screen coordinates), once touch has been used.
 pub fn draw() {
-    let s = STATE.lock().unwrap();
-    if !s.used {
+    if !in_use() {
         return;
     }
+    let s = STATE.lock().unwrap();
     let r = radius();
     let faint = Color::new(1., 1., 1., 0.18);
     let solid = Color::new(1., 1., 1., 0.45);
@@ -172,5 +172,6 @@ pub fn draw() {
 
 /// True if touch controls have been used (to pick on-screen hints).
 pub fn in_use() -> bool {
-    STATE.lock().unwrap().used
+    // Phones have no keyboard: show touch controls and hints from the start.
+    cfg!(target_os = "android") || STATE.lock().unwrap().used
 }
