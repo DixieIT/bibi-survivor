@@ -58,16 +58,27 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             adb install -r apk/*.apk
+            adb shell wm size 948x1048
+            adb shell wm density 360
             adb logcat -c
             adb shell monkey -p com.dixieit.bibisurvivor -c android.intent.category.LAUNCHER 1
-            sleep 20
+            sleep 15
+            adb exec-out screencap -p > menu.png
+            adb shell input tap 150 245
+            sleep 4
+            adb shell input swipe 200 900 330 900 1500
+            adb shell input tap 780 880
+            sleep 1
+            adb shell input tap 780 880
+            sleep 3
+            adb exec-out screencap -p > game.png
             echo "=== pid: $(adb shell pidof com.dixieit.bibisurvivor || echo NOT RUNNING) ==="
-            adb exec-out screencap -p > screen.png || true
             adb logcat -d > logcat.txt
             echo "=== crash buffer ==="
             adb logcat -d -b crash | tail -120
             echo "=== app lines ==="
-            grep -E "AndroidRuntime|DEBUG   :|F libc|RustStdoutStderr|quad|miniquad|SAPP|linker|dixieit|demo-bianca|ActivityTaskManager" logcat.txt | grep -v nativeloader | tail -150
+            grep -E "AndroidRuntime|DEBUG   :|F libc|RustStdoutStderr|quad|miniquad|SAPP|linker|dixieit|bibisurvivor" logcat.txt | grep -v nativeloader | tail -80
+            for f in menu game; do echo "=== $f.png base64 ==="; base64 -w0 $f.png; echo; echo "=== end $f ==="; done
 
       - name: Upload screenshot
         if: always()
@@ -75,6 +86,7 @@ jobs:
         with:
           name: emulator-output
           path: |
-            screen.png
+            menu.png
+            game.png
             logcat.txt
           if-no-files-found: ignore

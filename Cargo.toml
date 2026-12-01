@@ -3,6 +3,12 @@ name = "demo-bianca"
 version = "0.1.0"
 edition = "2021"
 
+# The Android build (cargo quad-apk) loads lib<last part of package_name>.so,
+# so the binary must be named like the end of package_name below.
+[[bin]]
+name = "bibisurvivor"
+path = "src/main.rs"
+
 [dependencies]
 macroquad = "0.4"
 
