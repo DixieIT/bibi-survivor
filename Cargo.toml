@@ -3,7 +3,9 @@
 # loads lib<that>.so and only applies the Android settings to the matching binary.
 name = "bibisurvivor"
 version = "0.1.0"
-edition = "2024"
+# 2021, not 2024: cargo quad-apk wraps main() with a plain #[no_mangle], which
+# edition 2024 rejects.
+edition = "2021"
 
 [dependencies]
 macroquad = "0.4"
