@@ -19,6 +19,9 @@ jobs:
           unset RUSTUP_TOOLCHAIN
           rustup toolchain install stable --profile minimal --target aarch64-linux-android
           cargo +stable --version
+          # Sign every build with the same debug key, so a new APK installs over the old one
+          mkdir -p "$HOME/.android"
+          cp android/debug.keystore "$HOME/.android/debug.keystore"
           cargo +stable quad-apk build --release
           ls -la target/android-artifacts/release/apk/
 
