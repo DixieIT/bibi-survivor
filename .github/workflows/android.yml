@@ -25,8 +25,9 @@ jobs:
           grep -n configChanges $F
           sed -i 's/android:configChanges="orientation|keyboardHidden|screenSize"/android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|layoutDirection|colorMode"/' $F
           grep -q smallestScreenSize $F
-          rustc --version
-          cargo install --path /tmp/cargo-quad-apk --locked --force
+          unset RUSTUP_TOOLCHAIN
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android --target x86_64-linux-android
+          cargo +stable install --path /tmp/cargo-quad-apk --locked --force
 
       - name: Build APK
         run: |
