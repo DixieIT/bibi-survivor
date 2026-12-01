@@ -60,25 +60,33 @@ jobs:
             adb install -r apk/*.apk
             adb shell wm size 948x1048
             adb shell wm density 360
+            sleep 5
             adb logcat -c
-            adb shell monkey -p com.dixieit.bibisurvivor -c android.intent.category.LAUNCHER 1
+            adb shell am start -W -n com.dixieit.bibisurvivor/.MainActivity || true
             sleep 15
             adb exec-out screencap -p > menu.png
-            adb shell input tap 150 245
+            adb shell input tap 150 245 || true
             sleep 4
-            adb shell input swipe 200 900 330 900 1500
-            adb shell input tap 780 880
+            adb shell input swipe 200 900 330 900 1500 || true
+            adb shell input tap 780 880 || true
             sleep 1
-            adb shell input tap 780 880
+            adb shell input tap 780 880 || true
             sleep 3
             adb exec-out screencap -p > game.png
+            echo "=== pid after play: $(adb shell pidof com.dixieit.bibisurvivor || echo NOT RUNNING) ==="
+            # Folding/unfolding the phone changes the screen size: make sure the game survives it
+            adb shell wm size reset
+            sleep 6
+            adb shell wm size 948x1048
+            sleep 6
+            adb exec-out screencap -p > resized.png
             echo "=== pid: $(adb shell pidof com.dixieit.bibisurvivor || echo NOT RUNNING) ==="
             adb logcat -d > logcat.txt
             echo "=== crash buffer ==="
             adb logcat -d -b crash | tail -120
             echo "=== app lines ==="
             grep -E "AndroidRuntime|DEBUG   :|F libc|RustStdoutStderr|quad|miniquad|SAPP|linker|dixieit|bibisurvivor" logcat.txt | grep -v nativeloader | tail -80
-            for f in menu game; do echo "=== $f.png base64 ==="; base64 -w0 $f.png; echo; echo "=== end $f ==="; done
+            for f in menu game resized; do echo "=== $f.png base64 ==="; base64 -w0 $f.png; echo; echo "=== end $f ==="; done
 
       - name: Upload screenshot
         if: always()
@@ -88,5 +96,6 @@ jobs:
           path: |
             menu.png
             game.png
+            resized.png
             logcat.txt
           if-no-files-found: ignore
