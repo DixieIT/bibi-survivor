@@ -8,6 +8,7 @@ mod level;
 mod pets;
 mod player;
 mod save;
+mod touch;
 mod upgrades;
 
 use assets::{Assets, MapAssets};
@@ -18,16 +19,28 @@ use level::Level;
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use pets::Companion;
-use player::Player;
+use player::{Player, VORTEX_COOLDOWN};
 use upgrades::Upgrades;
 use save::{Save, SavedRun, Score};
 use upgrades::Offer;
 
-/// Internal resolution; scaled up by whole multiples to the window.
+/// Internal resolution; scaled up by whole multiples to the window. The width is
+/// fixed; on screens taller than 16:9 (a phone's near-square cover screen) the view
+/// grows taller, up to VIEW_H_MAX, so the picture fills the screen.
 const VIEW_W: f32 = 640.;
 const VIEW_H: f32 = 360.;
+/// Maps are about 768 px tall: stay below that so the camera never shows past the edge.
+const VIEW_H_MAX: f32 = 720.;
+
+/// View height for the current screen shape.
+fn view_height() -> f32 {
+    (VIEW_W * screen_height() / screen_width()).floor().clamp(VIEW_H, VIEW_H_MAX)
+}
 /// Breather between picking a power-up and the next wave.
 const WAVE_PAUSE: f32 = 4.;
+/// Taps are ignored this long after the cards appear, so a thumb still
+/// hammering attack when the wave ends doesn't pick a card by accident.
+const CHOICE_TAP_DELAY: f32 = 0.6;
 
 enum Phase {
     Fighting,
@@ -89,9 +102,9 @@ fn checkpoint(save: &mut Save, map: &str, horde: &Horde, player: &Player, first_
 }
 
 /// A fresh level, sky and heroine on `map`, and the horde from wave `wave`.
-fn begin(map: &MapAssets, wave: u32, boss_only: bool) -> (Level, Atmosphere, Player, Horde) {
+fn begin(map: &MapAssets, wave: u32, boss_only: bool, view_h: f32) -> (Level, Atmosphere, Player, Horde) {
     let level = Level::new(map);
-    let atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
+    let atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
     let player = Player::new(level.spawn);
     let mut horde = Horde::new(wave);
     horde.set_boss_only(boss_only);
@@ -112,7 +125,8 @@ async fn main() {
     // `--wave <n>` starts every run from that wave (for testing later waves).
     let first_wave = args.iter().position(|a| a == "--wave").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(1).max(1);
     let mut level = Level::new(&map);
-    let mut atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
+    let mut view_h = view_height();
+    let mut atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
     let mut player = Player::new(level.spawn);
     // `--boss-only` (for testing): boss waves bring the boss without the usual crowd.
     let boss_only = args.iter().any(|a| a == "--boss-only");
@@ -130,6 +144,9 @@ async fn main() {
     let mut phase = Phase::Fighting;
     // Follows whichever pet her upgrades say she has.
     let mut companion = Companion::default();
+    // Seconds since the cards appeared / since she died (touch taps wait a moment).
+    let mut choosing_for: f32 = 0.;
+    let mut dead_for: f32 = 0.;
     let menu_art = hud::MenuArt::new(assets.menu.clone());
     let alpha_fix = hud::AlphaFix::new();
     let mut save = Save::load();
@@ -145,13 +162,35 @@ async fn main() {
     // A run started straight from `--map` isn't saved until its next wave begins, so
     // launching that way doesn't wipe out the run waiting to be resumed.
 
-    let target = render_target(VIEW_W as u32, VIEW_H as u32);
-    target.texture.set_filter(FilterMode::Nearest);
-    let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., VIEW_W, VIEW_H));
-    camera.render_target = Some(target.clone());
+    let new_view = |h: f32| {
+        let target = render_target(VIEW_W as u32, h as u32);
+        target.texture.set_filter(FilterMode::Nearest);
+        let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., VIEW_W, h));
+        camera.render_target = Some(target.clone());
+        (target, camera)
+    };
+    let (mut target, mut camera) = new_view(view_h);
     let mut cam_pos = player.pos;
 
     loop {
+        touch::update();
+        let tap = touch::input();
+        // The screen changed shape (window resized, phone folded): resize the view.
+        if view_height() != view_h {
+            view_h = view_height();
+            (target, camera) = new_view(view_h);
+            atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
+        }
+        // Where the game view sits on screen: whole multiples on big screens, filling
+        // the screen on small ones (a phone's cover screen).
+        let fit = (screen_width() / VIEW_W).min(screen_height() / view_h);
+        let scale = if fit >= 2. { fit.floor() } else { fit };
+        let dest = vec2(VIEW_W, view_h) * scale;
+        let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
+        let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), VIEW_W);
+        // The HUD keeps clear of rounded corners and camera cut-outs on phones.
+        let inset = touch::safe_inset();
+        let hud_ui = Ui::new(Rect::new(view_x + inset, view_y + inset, dest.x - 2. * inset, dest.y - 2. * inset), VIEW_W);
         if in_menu {
             if is_key_pressed(KeyCode::Escape) {
                 break;
@@ -164,6 +203,14 @@ async fn main() {
             let pressed = |keys: &[KeyCode]| keys.iter().any(|k| is_key_pressed(*k));
             let step = pressed(&[KeyCode::S, KeyCode::Down]) as usize + (rows - 1) * pressed(&[KeyCode::W, KeyCode::Up]) as usize;
             cursor = (cursor + step) % rows;
+            let mut start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
+            // Touch: tapping a row picks it; tapping anywhere else starts the highlighted one.
+            if let Some(at) = tap.tap {
+                if let Some(i) = hud::menu_row_at(rows, at) {
+                    cursor = i;
+                }
+                start = true;
+            }
             // The preview follows the cursor.
             let shown = match resume {
                 Some((run_map, _)) if cursor == 0 => run_map,
@@ -173,13 +220,12 @@ async fn main() {
                 selected = shown;
                 map = assets::load_map(&maps[selected].id);
             }
-            let start = pressed(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::J]);
             hud::draw_menu(&menu_art, &maps, cursor, resume.map(|r| r.1), &map, save.best(&maps[selected].id));
             alpha_fix.apply();
             if start && resume.is_some() && cursor == 0 {
                 if !live {
                     let run = save.run.clone().expect("a saved run to resume");
-                    (level, atmosphere, player, horde) = begin(&map, run.wave, boss_only);
+                    (level, atmosphere, player, horde) = begin(&map, run.wave, boss_only, view_h);
                     player.hp = run.hp;
                     player.upgrades = run.upgrades;
                     player.restore_shield();
@@ -188,6 +234,7 @@ async fn main() {
                     phase = Phase::Fighting;
                     particles.clear();
                     cam_pos = player.pos;
+                    dead_for = 0.;
                     recorded = false;
                     new_record = false;
                     live = true;
@@ -203,10 +250,11 @@ async fn main() {
                 } else if let Some(run) = save.run.take_if(|_| first_wave == 1) {
                     save.submit(&run.map, Score { wave: run.wave, defeated: run.defeated });
                 }
-                (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only);
+                (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only, view_h);
                 phase = Phase::Fighting;
                 particles.clear();
                 cam_pos = player.pos;
+                dead_for = 0.;
                 in_menu = false;
                 recorded = false;
                 new_record = false;
@@ -217,30 +265,44 @@ async fn main() {
             next_frame().await;
             continue;
         }
-        // Esc pauses: the run waits in the menu, ready to resume.
-        if is_key_pressed(KeyCode::Escape) {
+        // Esc, or Android's back button/gesture, pauses: the run waits in the menu, ready to resume.
+        if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Back) {
             in_menu = true;
             cursor = 0;
             next_frame().await;
             continue;
         }
-        if is_key_pressed(KeyCode::F5) {
+        let dt = get_frame_time().min(1. / 30.);
+        dead_for = if player.alive() { 0. } else { dead_for + dt };
+        if is_key_pressed(KeyCode::F5) || (dead_for > 1. && tap.tap.is_some()) {
+            dead_for = 0.;
             record_run(&mut save, &maps[selected].id, &horde, first_wave, &mut recorded);
             recorded = false;
             new_record = false;
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
-            (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only);
+            (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only, view_h);
             phase = Phase::Fighting;
             particles.clear();
             live = true;
             checkpoint(&mut save, &maps[selected].id, &horde, &player, first_wave);
         }
 
-        let dt = get_frame_time().min(1. / 30.);
+        // Touch buttons for the abilities she has unlocked, with their recharge.
+        let up = &player.upgrades;
+        touch::set_abilities(
+            (up.dash > 0).then(|| (player.dash_cooldown / up.dash_cooldown()).clamp(0., 1.)),
+            (up.vortex > 0).then(|| (player.vortex_cooldown / VORTEX_COOLDOWN).clamp(0., 1.)),
+        );
         if let Phase::Choosing(offers) = &phase {
+            choosing_for += dt;
             let keys = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3];
-            let picked = keys.iter().zip(offers).find(|(k, _)| is_key_pressed(**k)).map(|(_, &o)| o);
+            let tapped = tap
+                .tap
+                .filter(|_| choosing_for > CHOICE_TAP_DELAY)
+                .and_then(|at| hud::card_at(&ui, offers.len(), at))
+                .map(|i| offers[i]);
+            let picked = keys.iter().zip(offers).find(|(k, _)| is_key_pressed(**k)).map(|(_, &o)| o).or(tapped);
             if let Some(offer) = picked {
                 player.upgrades.take(offer);
                 if offer == Offer::Shield {
@@ -305,6 +367,7 @@ async fn main() {
                     } else {
                         player.upgrades.offers()
                     };
+                    choosing_for = 0.;
                     phase = if offers.is_empty() { Phase::Pause(WAVE_PAUSE) } else { Phase::Choosing(offers) };
                 }
                 Phase::Pause(t) => {
@@ -333,7 +396,7 @@ async fn main() {
         popup_time -= dt;
 
         // Camera: follow with a little look-ahead, stay inside the map.
-        let half = vec2(VIEW_W, VIEW_H) / 2.;
+        let half = vec2(VIEW_W, view_h) / 2.;
         let size = level.size();
         let look = player.pos - vec2(-player.facing * 24., 10.);
         cam_pos = cam_pos.lerp(look, 1. - (-5. * dt).exp());
@@ -379,7 +442,7 @@ async fn main() {
         horde.draw_arrows(&assets);
         companion.draw(&assets);
         // Night, fog and firelight; she carries a faint light of her own.
-        let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, VIEW_H);
+        let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, view_h);
         atmosphere.update(dt, view);
         let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).chain(companion.glows()).collect();
         atmosphere.draw(view, &glows);
@@ -394,9 +457,6 @@ async fn main() {
 
         set_default_camera();
         clear_background(BLACK);
-        let scale = (screen_width() / VIEW_W).min(screen_height() / VIEW_H).floor().max(1.);
-        let dest = vec2(VIEW_W, VIEW_H) * scale;
-        let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
         draw_texture_ex(
             &target.texture,
             view_x,
@@ -405,7 +465,6 @@ async fn main() {
             // Render targets come out upside down with a y-down camera.
             DrawTextureParams { dest_size: Some(dest), flip_y: true, ..Default::default() },
         );
-        let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), VIEW_W);
         let status = Status {
             player: &player,
             wave: horde.wave,
@@ -414,9 +473,9 @@ async fn main() {
             next_wave: if let Phase::Pause(t) = phase { Some(t) } else { None },
             time: get_time() as f32,
         };
-        hud::draw_hud(&ui, &status);
+        hud::draw_hud(&hud_ui, &status);
         if let Some((hp, max)) = horde.boss() {
-            hud::draw_boss_bar(&ui, hp, max);
+            hud::draw_boss_bar(&hud_ui, hp, max);
         }
         if let Phase::Choosing(offers) = &phase {
             hud::draw_choice(&ui, horde.wave, offers, &player, get_time() as f32);
@@ -438,6 +497,9 @@ async fn main() {
             }
             let best = save.best(&maps[selected].id);
             hud::draw_game_over(&ui, horde.wave, horde.defeated, best, new_record, get_time() as f32);
+        }
+        if !matches!(phase, Phase::Choosing(_)) {
+            touch::draw();
         }
         alpha_fix.apply();
 

@@ -1,7 +1,11 @@
 [package]
-name = "bibi-survivor"
+# Must match the last part of package.metadata.android.package_name: cargo quad-apk
+# loads lib<that>.so and only applies the Android settings to the matching binary.
+name = "bibisurvivor"
 version = "0.1.0"
-edition = "2024"
+# 2021, not 2024: cargo quad-apk wraps main() with a plain #[no_mangle], which
+# edition 2024 rejects.
+edition = "2021"
 
 [dependencies]
 macroquad = "0.4"
@@ -14,3 +18,23 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Android build (cargo quad-apk, see .github/workflows/android.yml)
+[package.metadata.android]
+package_name = "com.dixieit.bibisurvivor"
+label = "Bibi Survivor"
+fullscreen = true
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+# Default target SDK (29) makes Play Protect block the install as "built for an
+# older version of Android".
+target_sdk_version = 34
+# Compile against a platform installed on GitHub's Ubuntu runner
+android_version = 35
+# Launcher icon (generated from the player sprite)
+res = "android_res"
+icon = "@mipmap/ic_launcher"
+
+[package.metadata.android.activity_attributes]
+"android:resizeableActivity" = "true"
+# Required for activities with an intent filter when targeting SDK 31+
+"android:exported" = "true"

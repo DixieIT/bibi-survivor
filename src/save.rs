@@ -61,7 +61,14 @@ impl Save {
     }
 }
 
+/// The app's private files folder on Android (package name from Cargo.toml).
+#[cfg(target_os = "android")]
+fn path() -> Option<PathBuf> {
+    Some(PathBuf::from("/data/data/com.dixieit.bibisurvivor/files/save.json"))
+}
+
 /// %APPDATA%/bibi-survivor on Windows, ~/.local/share/bibi-survivor elsewhere.
+#[cfg(not(target_os = "android"))]
 fn path() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)

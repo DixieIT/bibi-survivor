@@ -13,6 +13,20 @@ Pick a map from the menu. Controls: **WASD/arrows** move, **Shift** sprint, **J/
 (in the held direction, chaining a 3-hit combo), **E** dash and **Q** sword vortex (once unlocked),
 **1/2/3** pick a power-up, **F5** restart, **Esc** pause (back to the menu, where you can resume).
 
+On a phone, touch controls replace the keyboard: drag on the **left half** to move (push the stick
+near the rim to sprint), tap the **right half** to attack, use the **DASH** and **VORTEX** buttons once
+unlocked, tap a card to pick a power-up, and the **back** gesture goes back to the menu.
+
+### Android
+
+`.github/workflows/android.yml` builds an APK on every push (Actions tab → artifact
+**BibiSurvivor-Android**) with [cargo-quad-apk](https://github.com/not-fl3/cargo-quad-apk),
+patched so the activity survives the phone being folded/unfolded, then launches it on an
+emulator sized like the Galaxy Z Flip7 cover screen as a smoke test. APKs are signed with the
+debug key in `android/debug.keystore`, so a new build installs over the previous one.
+
+The crate name must stay `bibisurvivor`: cargo-quad-apk loads `lib<last part of package_name>.so`.
+
 ## Features
 
 - Three maps: "Ruined Hamlet" (a burnt-out village at night, in fog and firelight), a hand-painted village and "Tiny Town", built from tiles
