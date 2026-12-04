@@ -89,11 +89,13 @@ fn checkpoint(save: &mut Save, map: &str, horde: &Horde, player: &Player, first_
 }
 
 /// A fresh level, sky and heroine on `map`, and the horde from wave `wave`.
-fn begin(map: &MapAssets, wave: u32) -> (Level, Atmosphere, Player, Horde) {
+fn begin(map: &MapAssets, wave: u32, boss_only: bool) -> (Level, Atmosphere, Player, Horde) {
     let level = Level::new(map);
     let atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
     let player = Player::new(level.spawn);
-    (level, atmosphere, player, Horde::new(wave))
+    let mut horde = Horde::new(wave);
+    horde.set_boss_only(boss_only);
+    (level, atmosphere, player, horde)
 }
 
 #[macroquad::main(window_conf)]
@@ -112,7 +114,10 @@ async fn main() {
     let mut level = Level::new(&map);
     let mut atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, VIEW_H));
     let mut player = Player::new(level.spawn);
+    // `--boss-only` (for testing): boss waves bring the boss without the usual crowd.
+    let boss_only = args.iter().any(|a| a == "--boss-only");
     let mut horde = Horde::new(first_wave);
+    horde.set_boss_only(boss_only);
     let mut particles: Vec<Particle> = Vec::new();
     let mut hitstop = 0.;
     let mut shake = 0.;
@@ -123,8 +128,6 @@ async fn main() {
     let mut popup: Option<(String, Color)> = None;
     let mut popup_time: f32 = 0.;
     let mut phase = Phase::Fighting;
-    // Rewards still to pick after this one: a fallen boss is worth two.
-    let mut extra_picks = 0;
     // Follows whichever pet her upgrades say she has.
     let mut companion = Companion::default();
     let menu_art = hud::MenuArt::new(assets.menu.clone());
@@ -176,7 +179,7 @@ async fn main() {
             if start && resume.is_some() && cursor == 0 {
                 if !live {
                     let run = save.run.clone().expect("a saved run to resume");
-                    (level, atmosphere, player, horde) = begin(&map, run.wave);
+                    (level, atmosphere, player, horde) = begin(&map, run.wave, boss_only);
                     player.hp = run.hp;
                     player.upgrades = run.upgrades;
                     player.restore_shield();
@@ -200,7 +203,7 @@ async fn main() {
                 } else if let Some(run) = save.run.take_if(|_| first_wave == 1) {
                     save.submit(&run.map, Score { wave: run.wave, defeated: run.defeated });
                 }
-                (level, atmosphere, player, horde) = begin(&map, first_wave);
+                (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only);
                 phase = Phase::Fighting;
                 particles.clear();
                 cam_pos = player.pos;
@@ -227,7 +230,7 @@ async fn main() {
             new_record = false;
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
-            (level, atmosphere, player, horde) = begin(&map, first_wave);
+            (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only);
             phase = Phase::Fighting;
             particles.clear();
             live = true;
@@ -246,9 +249,7 @@ async fn main() {
                 popup = Some((format!("{}!", offer.title().to_uppercase()), Color::from_rgba(255, 214, 90, 255)));
                 popup_time = 1.8;
                 burst(&mut particles, player.pos - vec2(0., 12.), 24, Vec2::ZERO, Color::from_rgba(255, 214, 90, 255));
-                let more = if extra_picks > 0 { player.upgrades.offers() } else { Vec::new() };
-                extra_picks = 0;
-                phase = if more.is_empty() { Phase::Pause(WAVE_PAUSE) } else { Phase::Choosing(more) };
+                phase = Phase::Pause(WAVE_PAUSE);
             }
         } else if hitstop > 0. {
             hitstop -= dt;
@@ -298,11 +299,8 @@ async fn main() {
             match &mut phase {
                 // No reward if she died before the wave was over.
                 Phase::Fighting if player.alive() && horde.wave_cleared() => {
-                    // A fallen boss is worth two rewards. Before the first boss (or after it, if
-                    // she came without one) she picks a companion instead of a power-up.
-                    let boss_down = enemies::boss_wave(horde.wave);
-                    extra_picks = boss_down as u32;
-                    let offers = if (boss_down || enemies::boss_wave(horde.wave + 1)) && player.upgrades.pet.is_none() {
+                    // A fallen boss gives a companion if she has none yet.
+                    let offers = if enemies::boss_wave(horde.wave) && player.upgrades.pet.is_none() {
                         Upgrades::companions()
                     } else {
                         player.upgrades.offers()
@@ -379,11 +377,11 @@ async fn main() {
             }
         }
         horde.draw_arrows(&assets);
-        companion.draw(&player);
+        companion.draw(&assets);
         // Night, fog and firelight; she carries a faint light of her own.
         let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, VIEW_H);
         atmosphere.update(dt, view);
-        let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).chain(companion.glows(&player)).collect();
+        let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).chain(companion.glows()).collect();
         atmosphere.draw(view, &glows);
         for p in &particles {
             draw_rectangle(p.pos.x.round(), p.pos.y.round(), 2., 2., p.color);
@@ -421,7 +419,7 @@ async fn main() {
             hud::draw_boss_bar(&ui, hp, max);
         }
         if let Phase::Choosing(offers) = &phase {
-            hud::draw_choice(&ui, horde.wave, offers, &player, extra_picks > 0, get_time() as f32);
+            hud::draw_choice(&ui, horde.wave, offers, &player, get_time() as f32);
         }
 
         if hurt_flash > 0. {

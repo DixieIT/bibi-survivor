@@ -28,7 +28,7 @@ pub enum Offer {
     BladeDamage,
     /// ...or at range, from the slash waves.
     WaveDamage,
-    /// Taking a companion: offered (all three) once, before the first boss.
+    /// Taking a companion: offered (all three) once, after the first boss.
     Companion(Pet),
     /// Levelling up the companion she has.
     PetUpgrade(Pet),
@@ -129,7 +129,7 @@ impl Upgrades {
         }
     }
 
-    /// The pick before the first boss: one of the three companions.
+    /// The pick after the first boss: one of the three companions.
     pub fn companions() -> Vec<Offer> {
         Pet::ALL.into_iter().map(Offer::Companion).collect()
     }

@@ -102,8 +102,6 @@ const BOSS_EVERY: u32 = 10;
 const BOSS_HP: i32 = 120;
 const BOSS_SCALE: f32 = 2.2;
 const BOSS_HEARTS: usize = 3;
-/// Wisps burn the same skeleton at most this often.
-const SCORCH_EVERY: f32 = 0.5;
 const WAVE_SPEED: f32 = 220.;
 const WAVE_RANGE: f32 = 110.;
 
@@ -303,8 +301,6 @@ struct Skeleton {
     charge_cooldown: f32,
     /// Reeling from a stopped charge: can't act.
     stagger: f32,
-    /// Time before a wisp can burn it again.
-    scorched: f32,
 }
 
 impl Skeleton {
@@ -375,6 +371,8 @@ pub struct Horde {
     pub defeated: u32,
     /// Set when the boss falls, until `take_boss_slain` reads it.
     boss_slain: bool,
+    /// For testing (`--boss-only`): boss waves bring the boss alone, with 1 HP.
+    boss_only: bool,
 }
 
 impl Horde {
@@ -392,6 +390,7 @@ impl Horde {
             wave: 0,
             defeated: 0,
             boss_slain: false,
+            boss_only: false,
         };
         horde.start_wave(first);
         horde
@@ -399,8 +398,17 @@ impl Horde {
 
     pub fn start_wave(&mut self, n: u32) {
         self.wave = n;
-        self.queue = roster(n);
+        self.queue = if self.boss_only && boss_wave(n) { vec![Kind::Boss] } else { roster(n) };
         self.spawn_timer = 1.;
+    }
+
+    /// Boss waves bring the boss alone (for testing); applies to the current wave too,
+    /// if nothing has risen yet.
+    pub fn set_boss_only(&mut self, on: bool) {
+        self.boss_only = on;
+        if self.skeletons.is_empty() {
+            self.start_wave(self.wave);
+        }
     }
 
     /// The whole wave has risen and fallen.
@@ -466,35 +474,34 @@ impl Horde {
         Some(at)
     }
 
-    /// A wisp at `center`: burns the skeletons it touches (each at most every
-    /// SCORCH_EVERY, without stopping them) and snuffs out arrows and fireballs.
-    /// Where it struck.
-    pub fn scorch(&mut self, center: Vec2, radius: f32, damage: i32) -> Vec<Vec2> {
+    /// A wisp bursting at `center`: every risen skeleton within `radius` takes `damage`,
+    /// thrown outwards. Where it struck.
+    pub fn blast(&mut self, center: Vec2, radius: f32, damage: i32) -> Vec<Vec2> {
         let mut hits = Vec::new();
         let mut kills = Vec::new();
-        let touch = Rect::new(center.x - radius, center.y - radius, radius * 2., radius * 2.);
-        for s in self.skeletons.iter_mut().filter(|s| s.dead_for.is_none() && s.age >= RISE_TIME && s.scorched <= 0.) {
-            if touch.overlaps(&s.body()) {
-                s.scorched = SCORCH_EVERY;
-                s.hp -= damage;
-                s.flash = 0.12;
-                hits.push(center);
-                if s.hp <= 0 {
-                    s.dead_for = Some(0.);
-                    s.anim_time = 0.;
-                    s.charge = None;
+        for s in self.skeletons.iter_mut().filter(|s| s.dead_for.is_none() && s.age >= RISE_TIME) {
+            let at = s.body().center();
+            if at.distance(center) <= radius + 6. * s.kind.scale() {
+                hits.push(at);
+                if s.take_hit(damage, (s.pos - center).normalize_or_zero() * 0.4) {
                     kills.push((s.pos, s.kind));
                 }
             }
         }
+        for (pos, kind) in kills {
+            self.defeat(pos, kind);
+        }
+        hits
+    }
+
+    /// Snuffs out the arrows and fireballs within `radius` of `center`. Where.
+    pub fn snuff(&mut self, center: Vec2, radius: f32) -> Vec<Vec2> {
+        let mut hits = Vec::new();
         for a in &mut self.arrows {
-            if (a.pos - vec2(0., ARROW_HEIGHT)).distance(center) < radius + 2. {
+            if (a.pos - vec2(0., ARROW_HEIGHT)).distance(center) < radius {
                 a.life = 0.;
                 hits.push(center);
             }
-        }
-        for (pos, kind) in kills {
-            self.defeat(pos, kind);
         }
         hits
     }
@@ -538,7 +545,6 @@ impl Horde {
             s.flash = (s.flash - dt).max(0.);
             s.cooldown -= dt;
             s.charge_cooldown -= dt;
-            s.scorched -= dt;
             if let Some(t) = &mut s.dead_for {
                 *t += dt;
                 continue;
@@ -842,6 +848,8 @@ impl Horde {
                 let frailty = (EARLY_FRAILTY - self.later() as i32).max(0);
                 let growth = if kind == Kind::Shaman { 0. } else { HP_PER_WAVE * self.later() };
                 let hp = match kind {
+                    // Testing with `--boss-only`: one blow fells it.
+                    Kind::Boss if self.boss_only => 1,
                     Kind::Boss => BOSS_HP * (self.wave / BOSS_EVERY).max(1) as i32,
                     _ => ((kind.hp() as f32 * (1. + growth)).round() as i32 - frailty).max(1),
                 };
@@ -873,7 +881,6 @@ impl Horde {
                     charge: None,
                     charge_cooldown: gen_range(1., 3.),
                     stagger: 0.,
-                    scorched: 0.,
                 });
                 return;
             }

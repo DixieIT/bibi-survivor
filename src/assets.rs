@@ -9,6 +9,9 @@ const DEFAULT_SKELETON_LAYOUT: &str = include_str!("../assets/skeleton.txt");
 const DEFAULT_SKELETON: &[u8] = include_bytes!("../assets/skeleton.png");
 const DEFAULT_SHADOW: &[u8] = include_bytes!("../assets/shadow.png");
 const DEFAULT_MENU: &[u8] = include_bytes!("../assets/menu.png");
+const DEFAULT_BAT: &[u8] = include_bytes!("../assets/bat.png");
+const DEFAULT_RAVEN: &[u8] = include_bytes!("../assets/raven.png");
+const DEFAULT_WISP: &[u8] = include_bytes!("../assets/wisp.png");
 
 /// A map built into the exe; a folder assets/maps/<id>/ overrides it file by file.
 struct BuiltinMap {
@@ -130,6 +133,11 @@ pub struct Assets {
     pub shadow: Texture2D,
     /// Menu backdrop.
     pub menu: Texture2D,
+    /// The bat and raven companions: 16x16 frames, a row per direction, 4 frames of flapping each.
+    pub bat: Texture2D,
+    pub raven: Texture2D,
+    /// The will-o'-wisp: four 16x16 frames of flickering flame, side by side.
+    pub wisp: Texture2D,
 }
 
 pub struct MapAssets {
@@ -153,6 +161,9 @@ impl Assets {
             skeleton: sheet("skeleton", DEFAULT_SKELETON_LAYOUT, DEFAULT_SKELETON),
             shadow: pixelated(&image("shadow.png", DEFAULT_SHADOW)),
             menu: Texture2D::from_image(&image("menu.png", DEFAULT_MENU)),
+            bat: pixelated(&image("bat.png", DEFAULT_BAT)),
+            raven: pixelated(&image("raven.png", DEFAULT_RAVEN)),
+            wisp: pixelated(&image("wisp.png", DEFAULT_WISP)),
         }
     }
 }

@@ -19,7 +19,7 @@ Le sfere di fuoco dei maghi attraversano i muri e i maghi lanciano anche senza v
 
 ## Boss
 
-Ogni 10 ondate (10, 20, 30…), insieme ai nemici normali dell'ondata, sorge per primo il **Colosso d'Ossa**: un tank gigante (2,2 volte più grande) con 120 HP moltiplicati per il numero della decina (240 all'ondata 20…). Non viene respinto dai colpi e non perde il proprio attacco quando viene colpito; colpisce per 3 e carica sempre (4 danni), e la carica si ferma con un colpo di spada come per i tank caricatori. La sua vita è su una barra grande in basso; quando cade lascia 3 cuori e l'ondata vale due ricompense, una dopo l'altra.
+Ogni 10 ondate (10, 20, 30…), insieme ai nemici normali dell'ondata, sorge per primo il **Colosso d'Ossa**: un tank gigante (2,2 volte più grande) con 120 HP moltiplicati per il numero della decina (240 all'ondata 20…). Non viene respinto dai colpi e non perde il proprio attacco quando viene colpito; colpisce per 3 e carica sempre (4 danni), e la carica si ferma con un colpo di spada come per i tank caricatori. La sua vita è su una barra grande in basso; quando cade lascia 3 cuori e come ricompensa si sceglie un compagno (o un potenziamento, se lo si ha già).
 
 ## Varianti più forti
 
@@ -50,13 +50,13 @@ Dopo ogni ondata completata il gioco offre tre potenziamenti tra cui scegliere. 
 
 ## Compagni
 
-Al termine dell'ondata 9, al posto dei tre potenziamenti si sceglie uno di tre compagni, che combatte al proprio fianco dal boss in poi. Chi arriva al boss senza compagno (per esempio ripartendo da un salvataggio) lo sceglie come prima ricompensa del boss. Da quel momento il compagno compare tra i potenziamenti normali e sale fino al livello 3.
+Sconfitto il boss dell'ondata 10, la ricompensa è la scelta di uno di tre compagni (se non se ne ha già uno; altrimenti un potenziamento normale), che da lì combatte al proprio fianco. Da quel momento il compagno compare tra i potenziamenti normali e sale fino al livello 3.
 
 | Compagno | Livello 1 | Livello 2 | Livello 3 |
 |---|---|---|---|
 | **Pipistrello**: morde il nemico più vicino e cura il giocatore quanto il danno inflitto | 1 danno, cura 1, ogni 3 s | 2 danni, cura 2, ogni 2,6 s | 3 danni, cura 3, ogni 2,2 s |
-| **Fuoco fatuo**: fiammelle che girano attorno al giocatore, bruciano i nemici che toccano e distruggono frecce e sfere di fuoco; illuminano il buio | 1 fiammella, 1 danno | 2 fiammelle, 1 danno | 3 fiammelle, 2 danni |
-| **Corvo**: si lancia sugli arcieri, i maghi e gli sciamani (altrimenti sul nemico più vicino) | 2 danni ogni 3 s | 3 danni ogni 2,5 s | 5 danni ogni 2 s |
+| **Fuoco fatuo**: fiammelle che girano attorno al giocatore, distruggono frecce e sfere di fuoco ed esplodono quando un nemico si avvicina, colpendo tutti quelli intorno (difendono, non cacciano); illuminano il buio | 2 fiammelle, 2 danni, ricarica 3,5 s | 3 fiammelle, 2 danni, ricarica 3 s | 3 fiammelle, 3 danni, ricarica 2,5 s |
+| **Corvo**: si lancia sugli arcieri, i maghi e gli sciamani (altrimenti sul nemico più vicino); è l'unico compagno che va a cercare i nemici lontani | 3 danni ogni 3 s | 5 danni ogni 2,5 s | 7 danni ogni 2 s |
 
 ## Controlli e interfaccia
 

@@ -413,19 +413,16 @@ pub fn draw_hud(ui: &Ui, s: &Status) {
 }
 
 /// The end-of-wave pick: three parchment cards in wooden frames, each with its key on a wax seal.
-/// `more` when another pick follows this one (after a boss).
-pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, more: bool, time: f32) {
+pub fn draw_choice(ui: &Ui, wave: u32, offers: &[Offer], player: &Player, time: f32) {
     draw_rectangle(0., 0., screen_width(), screen_height(), Color::new(0.02, 0.01, 0.02, 0.72));
     let title = if crate::enemies::boss_wave(wave) { "COLOSSUS SLAIN".to_string() } else { format!("WAVE {wave} CLEARED") };
     let tw = text_width(&title) * 2. + 40.;
     ui.banner(ui.w / 2., 46., tw, 24.);
     ui.title_text(&title, (ui.w / 2. - text_width(&title)).round(), 51., 2.);
     let companions = offers.iter().any(|o| matches!(o, Offer::Companion(_)));
-    let subtitle = match (companions, more) {
-        (true, true) => "A COMPANION JOINS YOU: CHOOSE ONE (A BOON FOLLOWS)",
-        (true, false) => "A COMPANION JOINS YOU: CHOOSE ONE",
-        (false, true) => "CHOOSE A BOON (ONE MORE FOLLOWS)",
-        (false, false) => "CHOOSE A BOON",
+    let subtitle = match companions {
+        true => "A COMPANION JOINS YOU: CHOOSE ONE",
+        false => "CHOOSE A BOON",
     };
     ui.text_centered(subtitle, ui.w / 2., 80., 1., GOLD);
     let (cw, ch, gap) = (132., 150., 10.);
