@@ -182,8 +182,11 @@ impl Ui {
         // Whole UI pixels keep the art crisp; on small screens (a phone's cover
         // screen) fill the width instead, even if pixels end up slightly uneven.
         let fit = view.w / w;
-        let u = if fit >= 2. { fit.floor() } else { fit };
-        Ui { u, origin: view.point(), w, h: view.h / u }
+        // The nearest whole multiple: the HUD's area sits inside the phone's safe inset,
+        // so it's a bit smaller than the view and rounding down would drop it to x2.
+        let u = if fit >= 2. { fit.round() } else { fit };
+        // Lay out across the whole area, whatever multiple was picked.
+        Ui { u, origin: view.point(), w: view.w / u, h: view.h / u }
     }
 
     /// A screen position in UI pixels.

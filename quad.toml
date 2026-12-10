@@ -1,0 +1,2 @@
+# Read by cargo quad-apk: Java injected into miniquad's MainActivity.
+main_activity_inject = "android/inject.java"
