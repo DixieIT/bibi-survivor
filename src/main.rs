@@ -24,25 +24,28 @@ use upgrades::Upgrades;
 use save::{Save, SavedRun, Score};
 use upgrades::Offer;
 
-/// Internal resolution at 16:9; scaled up by whole multiples to the window. On other
-/// shapes the view grows instead of letterboxing: taller on screens taller than 16:9
-/// (a phone's near-square cover screen), wider on wider ones (the Flip's main screen
-/// in landscape, about 21:9), so the picture fills the screen.
+/// Reference view at 16:9. The game picks a pixel scale from it, then sizes the view
+/// to fill the whole screen at that scale: taller on near-square screens (a phone's
+/// cover screen), wider on long ones (the Flip's main screen in landscape), so there
+/// are no black bars.
 const VIEW_W: f32 = 640.;
 const VIEW_H: f32 = 360.;
 /// Maps are about 1024x768: stay below that so the camera never shows past the edge.
 const VIEW_W_MAX: f32 = 960.;
 const VIEW_H_MAX: f32 = 720.;
 
-/// View size, in game pixels, for the current screen shape.
-fn view_size() -> Vec2 {
-    let aspect = screen_width() / screen_height();
-    if aspect < VIEW_W / VIEW_H {
-        vec2(VIEW_W, (VIEW_W / aspect).floor().clamp(VIEW_H, VIEW_H_MAX))
-    } else {
-        vec2((VIEW_H * aspect).floor().clamp(VIEW_W, VIEW_W_MAX), VIEW_H)
-    }
+/// Pixel scale and view size, in game pixels, for the current screen.
+fn view_layout() -> (f32, Vec2) {
+    let (sw, sh) = (screen_width(), screen_height());
+    let fit = (sw / VIEW_W).min(sh / VIEW_H);
+    // Whole multiples keep the art crisp on big screens; the nearest one, not the one
+    // below, so a screen 2.9x the reference gets x3 and the view shrinks a little to
+    // match, instead of x2 and wide bars. Small screens (the cover screen) fill exactly.
+    let scale = if fit >= 2. { fit.round() } else { fit };
+    let size = vec2((sw / scale).ceil().min(VIEW_W_MAX), (sh / scale).ceil().min(VIEW_H_MAX));
+    (scale, size)
 }
+
 /// Breather between picking a power-up and the next wave.
 const WAVE_PAUSE: f32 = 4.;
 /// Taps are ignored this long after the cards appear, so a thumb still
@@ -132,7 +135,7 @@ async fn main() {
     // `--wave <n>` starts every run from that wave (for testing later waves).
     let first_wave = args.iter().position(|a| a == "--wave").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(1).max(1);
     let mut level = Level::new(&map);
-    let mut view_size = view_size();
+    let (_, mut view_size) = view_layout();
     let mut atmosphere = Atmosphere::new(&map.settings, view_size);
     let mut player = Player::new(level.spawn);
     // `--boss-only` (for testing): boss waves bring the boss without the usual crowd.
@@ -183,15 +186,14 @@ async fn main() {
         touch::update();
         let tap = touch::input();
         // The screen changed shape (window resized, phone folded): resize the view.
-        if self::view_size() != view_size {
-            view_size = self::view_size();
+        let (scale, wanted) = view_layout();
+        if wanted != view_size {
+            view_size = wanted;
             (target, camera) = new_view(view_size);
             atmosphere = Atmosphere::new(&map.settings, view_size);
         }
         // Where the game view sits on screen: whole multiples on big screens, filling
         // the screen on small ones (a phone's cover screen).
-        let fit = (screen_width() / view_size.x).min(screen_height() / view_size.y);
-        let scale = if fit >= 2. { fit.floor() } else { fit };
         let dest = view_size * scale;
         let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
         let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), view_size.x);
