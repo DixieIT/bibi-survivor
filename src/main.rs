@@ -24,17 +24,24 @@ use upgrades::Upgrades;
 use save::{Save, SavedRun, Score};
 use upgrades::Offer;
 
-/// Internal resolution; scaled up by whole multiples to the window. The width is
-/// fixed; on screens taller than 16:9 (a phone's near-square cover screen) the view
-/// grows taller, up to VIEW_H_MAX, so the picture fills the screen.
+/// Internal resolution at 16:9; scaled up by whole multiples to the window. On other
+/// shapes the view grows instead of letterboxing: taller on screens taller than 16:9
+/// (a phone's near-square cover screen), wider on wider ones (the Flip's main screen
+/// in landscape, about 21:9), so the picture fills the screen.
 const VIEW_W: f32 = 640.;
 const VIEW_H: f32 = 360.;
-/// Maps are about 768 px tall: stay below that so the camera never shows past the edge.
+/// Maps are about 1024x768: stay below that so the camera never shows past the edge.
+const VIEW_W_MAX: f32 = 960.;
 const VIEW_H_MAX: f32 = 720.;
 
-/// View height for the current screen shape.
-fn view_height() -> f32 {
-    (VIEW_W * screen_height() / screen_width()).floor().clamp(VIEW_H, VIEW_H_MAX)
+/// View size, in game pixels, for the current screen shape.
+fn view_size() -> Vec2 {
+    let aspect = screen_width() / screen_height();
+    if aspect < VIEW_W / VIEW_H {
+        vec2(VIEW_W, (VIEW_W / aspect).floor().clamp(VIEW_H, VIEW_H_MAX))
+    } else {
+        vec2((VIEW_H * aspect).floor().clamp(VIEW_W, VIEW_W_MAX), VIEW_H)
+    }
 }
 /// Breather between picking a power-up and the next wave.
 const WAVE_PAUSE: f32 = 4.;
@@ -102,9 +109,9 @@ fn checkpoint(save: &mut Save, map: &str, horde: &Horde, player: &Player, first_
 }
 
 /// A fresh level, sky and heroine on `map`, and the horde from wave `wave`.
-fn begin(map: &MapAssets, wave: u32, boss_only: bool, view_h: f32) -> (Level, Atmosphere, Player, Horde) {
+fn begin(map: &MapAssets, wave: u32, boss_only: bool, view: Vec2) -> (Level, Atmosphere, Player, Horde) {
     let level = Level::new(map);
-    let atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
+    let atmosphere = Atmosphere::new(&map.settings, view);
     let player = Player::new(level.spawn);
     let mut horde = Horde::new(wave);
     horde.set_boss_only(boss_only);
@@ -125,8 +132,8 @@ async fn main() {
     // `--wave <n>` starts every run from that wave (for testing later waves).
     let first_wave = args.iter().position(|a| a == "--wave").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(1).max(1);
     let mut level = Level::new(&map);
-    let mut view_h = view_height();
-    let mut atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
+    let mut view_size = view_size();
+    let mut atmosphere = Atmosphere::new(&map.settings, view_size);
     let mut player = Player::new(level.spawn);
     // `--boss-only` (for testing): boss waves bring the boss without the usual crowd.
     let boss_only = args.iter().any(|a| a == "--boss-only");
@@ -162,35 +169,35 @@ async fn main() {
     // A run started straight from `--map` isn't saved until its next wave begins, so
     // launching that way doesn't wipe out the run waiting to be resumed.
 
-    let new_view = |h: f32| {
-        let target = render_target(VIEW_W as u32, h as u32);
+    let new_view = |size: Vec2| {
+        let target = render_target(size.x as u32, size.y as u32);
         target.texture.set_filter(FilterMode::Nearest);
-        let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., VIEW_W, h));
+        let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., size.x, size.y));
         camera.render_target = Some(target.clone());
         (target, camera)
     };
-    let (mut target, mut camera) = new_view(view_h);
+    let (mut target, mut camera) = new_view(view_size);
     let mut cam_pos = player.pos;
 
     loop {
         touch::update();
         let tap = touch::input();
         // The screen changed shape (window resized, phone folded): resize the view.
-        if view_height() != view_h {
-            view_h = view_height();
-            (target, camera) = new_view(view_h);
-            atmosphere = Atmosphere::new(&map.settings, vec2(VIEW_W, view_h));
+        if self::view_size() != view_size {
+            view_size = self::view_size();
+            (target, camera) = new_view(view_size);
+            atmosphere = Atmosphere::new(&map.settings, view_size);
         }
         // Where the game view sits on screen: whole multiples on big screens, filling
         // the screen on small ones (a phone's cover screen).
-        let fit = (screen_width() / VIEW_W).min(screen_height() / view_h);
+        let fit = (screen_width() / view_size.x).min(screen_height() / view_size.y);
         let scale = if fit >= 2. { fit.floor() } else { fit };
-        let dest = vec2(VIEW_W, view_h) * scale;
+        let dest = view_size * scale;
         let (view_x, view_y) = (((screen_width() - dest.x) / 2.).floor(), ((screen_height() - dest.y) / 2.).floor());
-        let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), VIEW_W);
+        let ui = Ui::new(Rect::new(view_x, view_y, dest.x, dest.y), view_size.x);
         // The HUD keeps clear of rounded corners and camera cut-outs on phones.
         let inset = touch::safe_inset();
-        let hud_ui = Ui::new(Rect::new(view_x + inset, view_y + inset, dest.x - 2. * inset, dest.y - 2. * inset), VIEW_W);
+        let hud_ui = Ui::new(Rect::new(view_x + inset, view_y + inset, dest.x - 2. * inset, dest.y - 2. * inset), view_size.x);
         if in_menu {
             if is_key_pressed(KeyCode::Escape) {
                 break;
@@ -225,7 +232,7 @@ async fn main() {
             if start && resume.is_some() && cursor == 0 {
                 if !live {
                     let run = save.run.clone().expect("a saved run to resume");
-                    (level, atmosphere, player, horde) = begin(&map, run.wave, boss_only, view_h);
+                    (level, atmosphere, player, horde) = begin(&map, run.wave, boss_only, view_size);
                     player.hp = run.hp;
                     player.upgrades = run.upgrades;
                     player.restore_shield();
@@ -250,7 +257,7 @@ async fn main() {
                 } else if let Some(run) = save.run.take_if(|_| first_wave == 1) {
                     save.submit(&run.map, Score { wave: run.wave, defeated: run.defeated });
                 }
-                (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only, view_h);
+                (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only, view_size);
                 phase = Phase::Fighting;
                 particles.clear();
                 cam_pos = player.pos;
@@ -281,7 +288,7 @@ async fn main() {
             new_record = false;
             assets = Assets::load();
             map = assets::load_map(&maps[selected].id);
-            (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only, view_h);
+            (level, atmosphere, player, horde) = begin(&map, first_wave, boss_only, view_size);
             phase = Phase::Fighting;
             particles.clear();
             live = true;
@@ -396,7 +403,7 @@ async fn main() {
         popup_time -= dt;
 
         // Camera: follow with a little look-ahead, stay inside the map.
-        let half = vec2(VIEW_W, view_h) / 2.;
+        let half = view_size / 2.;
         let size = level.size();
         let look = player.pos - vec2(-player.facing * 24., 10.);
         cam_pos = cam_pos.lerp(look, 1. - (-5. * dt).exp());
@@ -442,7 +449,7 @@ async fn main() {
         horde.draw_arrows(&assets);
         companion.draw(&assets);
         // Night, fog and firelight; she carries a faint light of her own.
-        let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, VIEW_W, view_h);
+        let view = Rect::new(camera.target.x - half.x, camera.target.y - half.y, view_size.x, view_size.y);
         atmosphere.update(dt, view);
         let glows: Vec<(Vec2, f32)> = std::iter::once((player.pos - vec2(0., 10.), 110.)).chain(horde.glows()).chain(companion.glows()).collect();
         atmosphere.draw(view, &glows);
